@@ -116,11 +116,12 @@
           required: ['text', 'sources', 'quotes'],
         },
       },
+      missing: STRINGS,
       near: { type: 'ARRAY', items: { type: 'INTEGER' } },
       moreRefs: STRINGS,
       moreSearches: SEARCHES,
     },
-    required: ['found', 'paragraphs', 'near', 'moreRefs', 'moreSearches'],
+    required: ['found', 'paragraphs', 'missing', 'near', 'moreRefs', 'moreSearches'],
   };
 
   function createBot(call) {
@@ -469,17 +470,28 @@
         sources = (await collect(plan, eras, sources, limit, signal, onStep, steps)).concat(sources);
         await respond(); // גם בלי מקורות: המודל מקבל הזדמנות לנסח חיפוש אחר
       }
-      if (!answer.found) {
+      // שאלה בכמה חלקים: אם חלק נשאר בלי תשובה, מחפשים אותו במיוחד ועונים שוב על הכול.
+      const lacking = () => (answer.found ? (answer.missing || []).map((m) => String(m).trim()).filter(Boolean).slice(0, 4) : []);
+      const open1 = lacking();
+      if (!answer.found || open1.length) {
+        const before = { answer, sources };
         const more = cleanPlan(answer.moreRefs, answer.moreSearches, eras);
+        if (open1.length && !more.refs.length && !more.searches.length) {
+          more.searches = open1.map((m) => ({ label: m, groups: cleanGroups([{ words: [m], optional: false }]).slice(0, 3) })).filter((q) => q.groups.length);
+        }
         // בלי הצעה מהמודל: אותם חיפושים, עם שתי קבוצות החובה הראשונות בלבד.
         if (!more.refs.length && !more.searches.length) {
           more.searches = plan.searches.filter((q) => q.groups.filter((g) => !g.optional).length > 2)
             .map((q) => ({ label: q.label, groups: q.groups.filter((g) => !g.optional).slice(0, 2) }));
         }
         if (more.refs.length || more.searches.length) {
-          onStep('מנסה חיפוש נוסף');
+          onStep(open1.length ? 'משלים: ' + open1.join(', ') : 'מנסה חיפוש נוסף');
           const found = await collect(more, eras, sources, limit, signal, onStep, steps);
-          if (found.length) { sources = found.concat(sources).slice(0, limit + 15); await respond(); }
+          if (found.length) {
+            sources = open1.length ? found.concat(sources) : found.concat(sources).slice(0, limit + 15);
+            await respond();
+            if (open1.length && (!answer.found || lacking().length > open1.length)) ({ answer, sources } = before);
+          }
         }
       }
       const checked = answer.found ? verify(answer, sources) : { paragraphs: [], removed: 0 };
@@ -498,6 +510,7 @@
         })),
         sources: used.map((n) => view(sources[n - 1])),
         near: checked.paragraphs.length ? [] : [...new Set(answer.near || [])].filter((n) => sources[n - 1]).slice(0, 4).map((n) => view(sources[n - 1])),
+        missing: checked.paragraphs.length ? lacking() : [],
         removed: checked.removed, scanned: sources.length, steps, model: answer.model || '',
       };
     }

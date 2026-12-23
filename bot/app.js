@@ -105,6 +105,7 @@
         a.append(b);
       }
     }
+    if (turn.missing && turn.missing.length) a.append(el('p', 'note', 'לא נמצאה תשובה בספרים על: ' + turn.missing.join(', ') + '.'));
     const box = el('div', 'srcs');
     box.append(el('h2', '', 'מקורות'));
     turn.sources.forEach((s, i) => box.append(sourceBox(s, (i + 1) + '. ' + s.title)));
