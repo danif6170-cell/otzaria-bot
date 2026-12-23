@@ -1,0 +1,245 @@
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const bot = OtzariaBot.createBot((m, p) => Otzaria.call(m, p));
+  const cfg = { key: '', model: OtzariaBot.DEFAULT_MODEL, depth: OtzariaBot.DEFAULT_DEPTH, length: 'medium', style: 'answer', instructions: '' };
+  let turns = [], running = null, booted = false;
+
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const save = async (key, value) => {
+    const r = await Otzaria.call('storage.set', { key, value });
+    if (!r.success) throw new Error('השמירה נכשלה: ' + (r.error && r.error.message));
+  };
+  const load = async (key) => {
+    try { const r = await Otzaria.call('storage.get', { key }); return r.success ? r.data : null; } catch (_) { return null; }
+  };
+
+  function applyTheme(t) {
+    if (!t || !t.colorScheme) return;
+    const s = document.documentElement.style;
+    ['primary', 'onPrimary', 'surface', 'onSurface', 'onSurfaceVariant', 'surfaceContainerHigh', 'surfaceContainerLow',
+      'outlineVariant', 'outline', 'error'].forEach((k) => t.colorScheme[k] && s.setProperty('--' + k, t.colorScheme[k]));
+    document.documentElement.style.colorScheme = t.mode === 'dark' ? 'dark' : 'light';
+    const f = t.typography || {};
+    if (f.uiFontFamily) s.setProperty('--ui', "'" + f.uiFontFamily + "',system-ui,sans-serif");
+    if (f.fontFamily) s.setProperty('--main', "'" + f.fontFamily + "','David',serif");
+    if (f.fontSize) s.setProperty('--size', Math.min(30, f.fontSize) + 'px');
+  }
+
+  async function openSource(src, quote) {
+    try { await bot.open(src, quote); } catch (e) { Otzaria.call('ui.showError', { message: e.message }); }
+  }
+
+  function cite(turn, n, quote) {
+    const src = turn.sources[n - 1];
+    const b = el('button', 'cite', String(n));
+    b.type = 'button';
+    b.title = src.title;
+    b.setAttribute('aria-label', 'פתח את מקור ' + n + ': ' + src.title);
+    b.onclick = () => openSource(src, quote);
+    return b;
+  }
+
+  function renderSteps(turn) {
+    const d = el('details', 'steps'), list = el('ul');
+    const n = turn.steps.filter((s) => s.kind === 'search').length;
+    d.append(el('summary', '', 'מה נעשה בדרך: ' + turn.steps.length + ' פעולות, ' + n + ' חיפושים, ' + turn.scanned + ' קטעים נקראו'), list);
+    for (const s of turn.steps) {
+      const li = el('li', '', s.kind === 'ref' ? 'הבאת ' + s.label + (s.found ? '' : ' (לא נמצא בספרייה)')
+        : s.kind === 'search' ? 'חיפוש ' + s.label + ': ' + s.total + ' תוצאות' + (s.loose ? ', בהתאמה חלקית' : '') : s.label);
+      if (s.words) li.append(el('div', 'hint', s.words));
+      list.append(li);
+    }
+    return d;
+  }
+
+  function renderAnswer(turn) {
+    const a = el('div', 'a');
+    if (!turn.paragraphs.length) {
+      a.append(el('p', '', 'לא מצאתי תשובה לזה בספרים שבאוצריא. אפשר לנסח אחרת, או להשתמש במונח שמופיע בספרים.'));
+      a.append(el('p', 'note', turn.scanned ? 'נבדקו ' + turn.scanned + ' קטעים.' : 'החיפושים לא העלו אף קטע.'));
+      if (turn.steps && turn.steps.length) a.append(renderSteps(turn));
+      return a;
+    }
+    for (const p of turn.paragraphs) {
+      if (p.text) {
+        const para = el('p', '', p.text + ' ');
+        p.sources.forEach((n) => para.append(cite(turn, n)));
+        a.append(para);
+      }
+      for (const q of p.quotes) {
+        const b = el('blockquote', '', '„' + q.text + '” ');
+        b.append(cite(turn, q.source, q.text));
+        if (!p.text) b.append(el('div', 'note', turn.sources[q.source - 1].title));
+        a.append(b);
+      }
+    }
+    const box = el('div', 'srcs');
+    box.append(el('h2', '', 'מקורות'));
+    turn.sources.forEach((s, i) => {
+      const d = el('details');
+      d.append(el('summary', '', (i + 1) + '. ' + s.title), el('p', '', s.text));
+      const b = el('button', 'flat', 'פתח בספר');
+      b.type = 'button';
+      b.onclick = () => openSource(s);
+      d.append(b);
+      box.append(d);
+    });
+    a.append(box);
+    if (turn.steps && turn.steps.length) a.append(renderSteps(turn));
+    if (turn.removed) a.append(el('p', 'note', 'הוסרו ' + turn.removed + ' ציטוטים או פסקאות שלא אומתו מול המקורות.'));
+    return a;
+  }
+
+  function render() {
+    const chat = $('chat');
+    chat.replaceChildren();
+    if (!turns.length) {
+      const e = el('div', 'empty');
+      e.append(el('h2', '', 'שאלה, ותשובה מתוך הספרים'),
+        el('p', '', cfg.key ? 'כל טענה בתשובה מפנה למקור, ולחיצה על המספר פותחת את הספר במקום.' : 'כדי להתחיל, הזן מפתח גישה לגמיני בהגדרות.'));
+      if (cfg.key) for (const q of ['מה המקור לחיוב סעודה שלישית בשבת?', 'במה נחלקו הראשונים בגדר ייאוש שלא מדעת?']) {
+        const b = el('button', '', q);
+        b.type = 'button';
+        b.onclick = () => { $('question').value = q; $('question').focus(); };
+        e.append(b);
+      }
+      chat.append(e);
+      return;
+    }
+    for (const t of turns) {
+      const w = el('article', 'turn');
+      w.append(el('div', 'q', t.question), renderAnswer(t));
+      chat.append(w);
+    }
+  }
+
+  async function ask(question) {
+    const abort = { aborted: false };
+    running = abort;
+    $('send').textContent = 'עצור';
+    if (!turns.length) $('chat').replaceChildren();
+    const w = el('article', 'turn'), status = el('p', 'note', 'מתחיל');
+    w.append(el('div', 'q', question), status);
+    $('chat').append(w);
+    w.scrollIntoView({ block: 'start' });
+    $('question').value = '';
+    try {
+      const era = $('era').value;
+      const turn = await bot.ask(cfg, question, turns, {
+        signal: abort, eras: era ? [era] : [], onStep: (s) => { if (!abort.aborted) status.textContent = s + '…'; },
+      });
+      if (abort.aborted) return;
+      turns.push(turn);
+      status.replaceWith(renderAnswer(turn));
+      await save('turns', turns.slice(-15)).catch(() => {});
+    } catch (e) {
+      if (abort.aborted) return;
+      status.className = 'err';
+      status.setAttribute('role', 'alert');
+      status.textContent = e.message || 'אירעה שגיאה.';
+      if (!$('question').value) $('question').value = question;
+      if (e.code === 'key' || e.code === 'model') toggleSettings(true);
+    } finally {
+      if (running === abort) { running = null; $('send').textContent = 'שאל'; }
+    }
+  }
+
+  function stop() {
+    if (!running) return;
+    running.aborted = true;
+    running = null;
+    $('send').textContent = 'שאל';
+    const last = $('chat').lastElementChild;
+    if (last) {
+      const q = last.querySelector('.q');
+      if (q && !$('question').value) $('question').value = q.textContent;
+      last.remove();
+    }
+    if (!turns.length) render();
+  }
+
+  function toggleSettings(show) {
+    $('settings').hidden = !show;
+    $('settingsBtn').setAttribute('aria-expanded', String(show));
+    if (show) $('key').focus();
+  }
+
+  function fillModels(list) {
+    const all = [...new Set([cfg.model, ...list])];
+    $('model').replaceChildren(...all.map((m) => { const o = el('option', '', m); o.value = m; return o; }));
+    $('model').value = cfg.model;
+  }
+
+  $('settingsBtn').onclick = () => toggleSettings($('settings').hidden);
+  $('clear').onclick = async () => { stop(); turns = []; render(); await save('turns', []).catch(() => {}); };
+  $('removeKey').onclick = async () => {
+    await Otzaria.call('storage.remove', { key: 'gemini' });
+    cfg.key = ''; $('key').value = '';
+    $('settingsStatus').className = ''; $('settingsStatus').textContent = 'המפתח נמחק.';
+    if (!turns.length) render();
+  };
+  $('settingsForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const st = $('settingsStatus');
+    const key = $('key').value.trim();
+    st.className = '';
+    if (!key) { st.className = 'err'; st.textContent = 'הזן מפתח גישה.'; return; }
+    st.textContent = 'בודק…';
+    try {
+      const models = await bot.listModels(key);
+      cfg.key = key;
+      cfg.model = $('model').value;
+      if (!models.includes(cfg.model)) cfg.model = models.find((m) => /flash$/.test(m)) || models[0] || cfg.model;
+      fillModels(models);
+      await save('gemini', { key: cfg.key, model: cfg.model, models });
+      st.textContent = 'החיבור תקין וההגדרות נשמרו.';
+      if (!turns.length) render();
+      setTimeout(() => { if (st.className !== 'err') toggleSettings(false); }, 1200);
+    } catch (e) { st.className = 'err'; st.textContent = e.message; }
+  };
+  // נשמר מיד עם כל שינוי, בלי קשר למפתח.
+  const savePrefs = () => {
+    cfg.depth = Number($('depth').value); cfg.length = $('length').value; cfg.style = $('style').value; cfg.instructions = $('instructions').value;
+    save('prefs', { depth: cfg.depth, length: cfg.length, style: cfg.style, instructions: cfg.instructions })
+      .catch((e) => { $('settingsStatus').className = 'err'; $('settingsStatus').textContent = e.message; });
+  };
+  ['depth', 'length', 'style', 'instructions'].forEach((id) => { $(id).onchange = savePrefs; });
+  $('ask').onsubmit = (ev) => {
+    ev.preventDefault();
+    if (running) return stop();
+    const q = $('question').value.trim();
+    if (!q) return $('question').focus();
+    if (!cfg.key) return toggleSettings(true);
+    ask(q);
+  };
+  $('question').onkeydown = (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!running) $('ask').requestSubmit(); }
+  };
+
+  Otzaria.on('theme.changed', applyTheme);
+  Otzaria.on('plugin.boot', async (payload) => {
+    applyTheme(payload.theme);
+    if (booted) return;
+    booted = true;
+    const g = await load('gemini');
+    if (g && g.key) { cfg.key = g.key; cfg.model = g.model || cfg.model; $('key').value = g.key; }
+    fillModels((g && g.models) || []);
+    const p = await load('prefs');
+    if (p) Object.assign(cfg, p);
+    $('depth').value = String(cfg.depth); $('length').value = cfg.length; $('style').value = cfg.style; $('instructions').value = cfg.instructions || '';
+    const t = await load('turns');
+    if (Array.isArray(t) && !turns.length && !running) turns = t;
+    if (!running) render();
+    if (!cfg.key) toggleSettings(true);
+    try {
+      const o = await Otzaria.call('search.getOptions', {});
+      if (o.success) (o.data.eras || []).forEach((e) => { const x = el('option', '', e); x.value = e; $('era').append(x); });
+    } catch (_) { /* בלי סינון תקופה */ }
+  });
+})();

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "com.danielmeir.otzaria-ask",
+  "name": "שאל את אוצריא",
+  "version": "1.2.0",
+  "description": "שואלים שאלה, ומקבלים תשובה מתוך ספרי אוצריא בלבד עם מקורות לחיצים. פועל בעזרת גמיני.",
+  "author": "דניאל מאיר",
+  "entrypoint": "index.html",
+  "minAppVersion": "0.9.98.1",
+  "sdkVersion": "1.x",
+  "permissions": [
+    "library.books.read",
+    "library.content.read",
+    "search.fulltext.read",
+    "reader.open",
+    "network.access"
+  ],
+  "network": {
+    "enabled": true,
+    "allowlist": ["https://generativelanguage.googleapis.com/v1beta/models"]
+  },
+  "contributes": {
+    "toolTab": {
+      "title": "שאל את אוצריא",
+      "order": 100,
+      "defaultPinned": true,
+      "iconName": "fluent:sparkle_24_regular"
+    }
+  }
+}

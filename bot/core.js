@@ -1,0 +1,477 @@
+// הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
+(function (root) {
+  'use strict';
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS } = root.BotSettings;
+  const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
+  const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
+  const API = 'https://generativelanguage.googleapis.com/v1beta/models';
+  const DEFAULT_MODEL = 'gemini-3.8-flash';
+  const DEPTHS = [15, 30, 60], DEFAULT_DEPTH = 30;
+  const MAX_SOURCE_CHARS = 2400, MAX_PAGE_CHARS = 4500, MAX_PAGE_LINES = 45, MAX_WORDS = 5, MAX_ALTERNATIVES = 8;
+  const PAGE_HEADING = /^דף [א-ת"'׳״]{1,6} ?[.:]?$/;
+
+  class BotError extends Error {
+    constructor(message, code) { super(message); this.code = code; }
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function cleanText(html) {
+    const spaced = String(html || '').replace(/<(br|\/p|\/div|\/h\d)[^>]*>/gi, ' ');
+    const doc = new DOMParser().parseFromString(spaced, 'text/html');
+    return (doc.body.textContent || '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  // להשוואת ציטוטים: בלי ניקוד, טעמים, פיסוק והבדלי רווחים.
+  function normalize(text) {
+    return String(text || '').normalize('NFKD')
+      .replace(/[\u05BE\u2013\u2014-]/g, ' ')
+      .replace(/[\u0591-\u05C7]/g, '')
+      .replace(/[^\p{L}\p{N}\s]/gu, '')
+      .replace(/\s+/g, ' ').trim();
+  }
+
+  // לשאילתות: גרשיים בתוך מילה נשמרים, כדי שראשי תיבות יימצאו.
+  function cleanQuery(text) {
+    return String(text || '').normalize('NFC').replace(/[\u05BE\u2013\u2014-]/g, ' ').replace(/[\u0591-\u05C7]/g, '')
+      .replace(/[״”“„]/g, '"').replace(/[׳’‘]/g, "'")
+      .replace(/[^\p{L}\p{N}\s"']/gu, ' ')
+      .replace(/(^|\s)["']+/g, '$1').replace(/["]+(?=\s|$)/g, '')
+      .replace(/\s+/g, ' ').trim();
+  }
+
+  // ציטוט עם שלוש נקודות נבדק חלק-חלק, לפי הסדר.
+  function quoteAppears(quote, source) {
+    const hay = ' ' + normalize(source) + ' ';
+    const parts = String(quote || '').split(/\.{3}|…/).map(normalize).filter(Boolean);
+    if (!parts.length) return false;
+    let from = 0;
+    for (const p of parts) {
+      const at = hay.indexOf(' ' + p + ' ', from);
+      if (at < 0) return false;
+      from = at + p.length + 1;
+    }
+    return true;
+  }
+
+  const SEARCHES = {
+    type: 'ARRAY',
+    items: {
+      type: 'OBJECT',
+      properties: {
+        label: { type: 'STRING' },
+        groups: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { words: { type: 'ARRAY', items: { type: 'STRING' } }, optional: { type: 'BOOLEAN' } },
+            required: ['words', 'optional'],
+          },
+        },
+      },
+      required: ['label', 'groups'],
+    },
+  };
+  const STRINGS = { type: 'ARRAY', items: { type: 'STRING' } };
+
+  const PLAN_SCHEMA = {
+    type: 'OBJECT',
+    properties: { previous: { type: 'BOOLEAN' }, refs: STRINGS, searches: SEARCHES },
+    required: ['previous', 'refs', 'searches'],
+  };
+
+  const ANSWER_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+      found: { type: 'BOOLEAN' },
+      paragraphs: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            text: { type: 'STRING' },
+            sources: { type: 'ARRAY', items: { type: 'INTEGER' } },
+            quotes: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: { source: { type: 'INTEGER' }, text: { type: 'STRING' } },
+                required: ['source', 'text'],
+              },
+            },
+          },
+          required: ['text', 'sources', 'quotes'],
+        },
+      },
+      moreRefs: STRINGS,
+      moreSearches: SEARCHES,
+    },
+    required: ['found', 'paragraphs', 'moreRefs', 'moreSearches'],
+  };
+
+  function createBot(call) {
+    // אוצריא מגבילה את קצב הבקשות של תוסף. בלי המתנה, קטעים היו נעלמים בלי הודעה.
+    async function rpc(method, payload) {
+      for (let attempt = 0; ; attempt++) {
+        let e;
+        try {
+          const res = await call(method, payload || {});
+          if (res && res.success) return res.data;
+          e = (res && res.error) || {};
+        } catch (x) { e = x.error || x; }
+        if (attempt < 8 && /rate_limited/.test(String(e.code) + String(e.message))) { await sleep(250 + attempt * 100); continue; }
+        throw new BotError(e.message || method, e.code || 'unknown');
+      }
+    }
+
+    async function http(url, key, options, signal) {
+      let status = 0, body = '';
+      try {
+        const stream = call('network.fetchStream', Object.assign({
+          url, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, timeoutMs: 120000,
+        }, options));
+        for await (const chunk of stream) {
+          if (signal && signal.aborted) throw new BotError('הפעולה נעצרה', 'aborted');
+          if (chunk.type === 'response') status = chunk.status;
+          else if (chunk.type === 'data') body += chunk.body;
+        }
+      } catch (e) {
+        if (e.code === 'aborted') throw e;
+        const c = String(e.code || (e.error && e.error.code) || '') + ' ' + String(e.message || '');
+        if (/permission_denied/.test(c)) throw new BotError('לתוסף אין הרשאת אינטרנט. אשר אותה בהרשאות התוסף.', 'permission');
+        if (/forbidden/.test(c)) throw new BotError('אוצריא חוסמת את הגישה לגמיני. התוסף פועל רק בגרסה הפרטית, או אחרי אישור המפתחים.', 'blocked');
+        if (/timeout/.test(c)) throw new BotError('גמיני לא ענה בזמן. נסה שוב.', 'timeout');
+        throw new BotError('אין חיבור לגמיני. בדוק את האינטרנט ואת סינון הרשת.', 'network');
+      }
+      return { status, body };
+    }
+
+    function httpError(status, body) {
+      let detail = '';
+      try { detail = JSON.parse(body).error.message || ''; } catch (_) { /* גוף שאינו מובנה */ }
+      if (status === 400 && /api key/i.test(detail) || status === 401 || status === 403) {
+        return new BotError('מפתח הגישה לא תקין או שאין לו הרשאה. בדוק אותו בהגדרות.', 'key');
+      }
+      if (status === 404) return new BotError('המודל שנבחר אינו זמין. בחר מודל אחר בהגדרות.', 'model');
+      if (status === 429) return new BotError('נגמרה מכסת השימוש בגמיני. נסה שוב מאוחר יותר.', 'quota');
+      if (status >= 500) return new BotError('השירות של גמיני עמוס כרגע. נסה שוב בעוד רגע.', 'server');
+      return new BotError('גמיני החזיר תשובה לא צפויה (' + status + ').', 'http');
+    }
+
+    async function generate(cfg, system, contents, schema, signal) {
+      const options = {
+        method: 'POST',
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents,
+          generationConfig: { responseMimeType: 'application/json', responseSchema: schema },
+        }),
+      };
+      const url = API + '/' + encodeURIComponent(cfg.model || DEFAULT_MODEL) + ':generateContent';
+      let res = await http(url, cfg.key, options, signal);
+      if (res.status >= 500) { await sleep(1500); res = await http(url, cfg.key, options, signal); }
+      if (res.status !== 200) throw httpError(res.status, res.body);
+      let text = '';
+      try {
+        const cand = JSON.parse(res.body).candidates[0];
+        text = cand.content.parts.filter((p) => !p.thought).map((p) => p.text || '').join('');
+        return JSON.parse(text);
+      } catch (_) {
+        throw new BotError('גמיני החזיר תשובה חלקית או ריקה. נסה שוב או נסח אחרת.', 'format');
+      }
+    }
+
+    async function listModels(key) {
+      const res = await http(API + '?pageSize=1000', key, { method: 'GET' });
+      if (res.status !== 200) throw httpError(res.status, res.body);
+      return (JSON.parse(res.body).models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m) => m.name.replace(/^models\//, ''))
+        .filter((n) => /^gemini-/.test(n) && !/(image|tts|live|audio|embedding|computer|robotics)/.test(n))
+        .sort().reverse();
+    }
+
+    // מנקה את מה שהמודל החזיר: מילה בודדת בכל איבר, בלי כפילויות.
+    function cleanGroups(groups) {
+      const out = [];
+      for (const g of groups || []) {
+        const terms = (g.words || []).map(cleanQuery).filter(Boolean);
+        if (!terms.length) continue;
+        const single = [...new Set(terms.filter((t) => !t.includes(' ')))];
+        if (single.length) out.push({ words: single.slice(0, MAX_ALTERNATIVES), optional: !!g.optional });
+        else terms[0].split(' ').filter((w) => w.length > 1).forEach((w) => out.push({ words: [w], optional: !!g.optional }));
+      }
+      if (out.length && out.every((g) => g.optional)) out[0].optional = false;
+      const required = out.filter((g) => !g.optional).slice(0, MAX_WORDS);
+      return required.concat(out.filter((g) => g.optional).slice(0, MAX_WORDS - required.length));
+    }
+
+    const showGroups = (groups) => groups.map((g) => (g.optional ? 'רשות: ' : '') + g.words.join(' / ')).join(' · ');
+
+    async function runSearch(groups, eras, extra) {
+      const args = Object.assign({
+        query: groups.map((g) => g.words[0]).join(' '), mode: 'advanced', limit: 40, order: 'relevance',
+        options: { 'קידומות דקדוקיות': true, 'סיומות דקדוקיות': true, 'כתיב מלא/חסר': true },
+      }, extra);
+      if (groups.length > 1) args.proximityScope = 'sameParagraph';
+      if (eras && eras.length) args.eras = eras;
+      const alternatives = {};
+      groups.forEach((g, i) => { if (g.words.length > 1) alternatives[i] = g.words.slice(1); });
+      if (Object.keys(alternatives).length) args.alternativeWords = alternatives;
+      for (let attempt = 0; ; attempt++) {
+        const hits = [];
+        let total = null;
+        try {
+          for await (const chunk of call('search.query', args)) {
+            hits.push(...(chunk.results || []));
+            if (chunk.total != null) total = chunk.total;
+          }
+          return { hits, total: total == null ? hits.length : total };
+        } catch (e) {
+          const c = String(e.code || (e.error && e.error.code) || '') + ' ' + String(e.message || '');
+          if (attempt < 5 && /rate_limited/.test(c)) { await sleep(400); continue; }
+          // אם המנוע מפצל מילה אחרת מהצפוי, מחפשים בלי החלופות.
+          if (/invalid_params/.test(c) && args.alternativeWords) { delete args.alternativeWords; continue; }
+          throw e;
+        }
+      }
+    }
+
+    async function search(plan, eras) {
+      const required = plan.groups.filter((g) => !g.optional);
+      const lists = [];
+      if (required.length < plan.groups.length) lists.push((await runSearch(plan.groups, eras)).hits);
+      const main = await runSearch(required, eras);
+      let total = main.total, loose = false;
+      lists.push(main.hits);
+      if (!main.hits.length && required.length > 2) {
+        const wide = await runSearch(required, eras, { wordMatchMode: 'mostWords' });
+        lists.push(wide.hits); total = wide.total; loose = true;
+      }
+      return { lists, total, loose };
+    }
+
+    const layerOf = (t) => (/^רש["״]י/.test(t) ? 'רש"י' : /^תוס/.test(t) ? 'תוס' : /^רשב["״]ם/.test(t) ? 'רשב"ם' : '');
+
+    async function resolve(ref) {
+      const clean = String(ref || '').replace(/[״”“„]/g, '"').replace(/\s+/g, ' ').trim();
+      if (clean.length < 2) return [];
+      const layer = layerOf(clean);
+      const spellings = [clean];
+      if (layer && !/^\S+ על /.test(clean)) {
+        spellings.unshift(clean.replace(/^\S+ /, (layer === 'תוס' ? 'תוספות' : layer) + ' על '));
+      }
+      for (const text of spellings) {
+        const data = await rpc('library.resolveRef', { ref: text, limit: 5 });
+        // "תוספות על..." חייב להיפתר לתוספות, ולא לדף הגמרא עצמו.
+        const h = (data || []).find((x) => !x.isPdf && layerOf(x.title || '') === layer);
+        if (h) return [{ id: h.id, type: h.type || 'text', bookId: h.bookId, bookUid: h.bookUid, book: h.title,
+          reference: h.reference, index: h.index, text: '', page: !/ד"ה/.test(text) }];
+      }
+      return [];
+    }
+
+    async function readLine(hit, index) {
+      if (index < 0) return '';
+      const args = { bookId: hit.bookId, sectionIndex: index, layer: 'rendered' };
+      const uid = hit.bookUid || (hit.source === 'library' && hit.id != null ? 'id:' + hit.id : null);
+      if (uid) args.bookUid = uid;
+      try { return cleanText((await rpc('reader.getSectionTextMap', args)).renderedText); } catch (e) {
+        if (e.code === 'error.forbidden') throw e;
+        return '';
+      }
+    }
+
+    async function readPage(hit, first) {
+      let text = first;
+      for (let from = hit.index + 1; from < hit.index + MAX_PAGE_LINES; from += 5) {
+        const lines = await Promise.all([0, 1, 2, 3, 4].map((d) => readLine(hit, from + d)));
+        for (const t of lines) {
+          if (PAGE_HEADING.test(t)) return text; // תחילת העמוד הבא
+          if (!t) continue;
+          if (text.length + t.length > MAX_PAGE_CHARS) return text;
+          text += '\n' + t;
+        }
+        if (!lines.some(Boolean)) return text;
+      }
+      return text;
+    }
+
+    async function expand(hit) {
+      const own = cleanText(hit.text);
+      let text = own;
+      if (hit.type !== 'pdf' && hit.type !== 'external') { // גם קובצי וורד ודומיהם נקראים לפי שורות
+        try {
+          const main = (await readLine(hit, hit.index)) || own;
+          if (hit.page) text = await readPage(hit, main);
+          else {
+            const [b, a] = await Promise.all([readLine(hit, hit.index - 1), readLine(hit, hit.index + 1)]);
+            // השורה שנמצאה קודמת לכול; ההקשר נכנס רק אם נשאר מקום.
+            text = main.slice(0, MAX_SOURCE_CHARS);
+            if (a && text.length + a.length < MAX_SOURCE_CHARS) text += '\n' + a;
+            if (b && text.length + b.length < MAX_SOURCE_CHARS) text = b + '\n' + text;
+          }
+        } catch (_) { return null; }
+      }
+      return text ? Object.assign({}, hit, { text }) : null;
+    }
+
+    async function collect(plan, eras, known, limit, signal, onStep, steps) {
+      const stopped = () => { if (signal && signal.aborted) throw new BotError('הפעולה נעצרה', 'aborted'); };
+      const key = (h) => (h.bookUid || h.bookId) + '|' + h.index;
+      const seen = new Set(known.map(key));
+      const direct = [], scores = new Map();
+      let failed = 0, lastError = null, done = 0;
+      const jobs = plan.refs.map((ref) => async () => {
+        const step = { kind: 'ref', label: ref, found: false };
+        steps.push(step);
+        for (const h of await resolve(ref)) {
+          step.found = true;
+          if (!seen.has(key(h))) { seen.add(key(h)); direct.push(h); }
+        }
+      }).concat(plan.searches.map((q) => async () => {
+        const step = { kind: 'search', label: q.label || q.groups[0].words[0], words: showGroups(q.groups), total: 0 };
+        steps.push(step);
+        const res = await search(q, eras);
+        step.total = res.total; step.loose = res.loose;
+        for (const list of res.lists) list.forEach((h, rank) => {
+          if (h.error || h.textStatus === 'unavailable') return; // ספר שהמו"ל הגביל אינו נשלח
+          const cur = scores.get(key(h)) || { hit: h, score: 0 };
+          cur.score += 1 / (10 + rank); // קטע שעלה בכמה חיפושים מתקדם
+          scores.set(key(h), cur);
+        });
+      }));
+      for (let i = 0; i < jobs.length; i += 3) {
+        stopped();
+        await Promise.all(jobs.slice(i, i + 3).map((j) => j().catch((e) => { failed++; lastError = e; })));
+        done = Math.min(jobs.length, i + 3);
+        onStep('מחפש בספרים (' + done + ' מתוך ' + jobs.length + ')');
+      }
+      if (failed === jobs.length && failed) {
+        throw new BotError('החיפוש באוצריא נכשל. ודא שאינדקס החיפוש מוכן. (' + (lastError.message || '') + ')', 'search');
+      }
+      const perBook = new Map(), picked = direct.slice(0, limit), maxPerBook = Math.max(4, Math.ceil(limit / 5));
+      for (const { hit } of [...scores.values()].sort((a, b) => b.score - a.score)) {
+        if (picked.length >= limit) break;
+        const n = perBook.get(hit.bookId) || 0;
+        if (n >= maxPerBook || seen.has(key(hit))) continue;
+        perBook.set(hit.bookId, n + 1);
+        picked.push(hit);
+      }
+      const out = [];
+      for (let i = 0; i < picked.length; i += 4) {
+        stopped();
+        onStep('קורא את המקורות (' + i + ' מתוך ' + picked.length + ')');
+        out.push(...await Promise.all(picked.slice(i, i + 4).map(expand)));
+      }
+      return out.filter(Boolean);
+    }
+
+    function verify(answer, sources) {
+      const paragraphs = [];
+      let removed = 0;
+      for (const p of answer.paragraphs || []) {
+        const quotes = [];
+        for (const q of p.quotes || []) {
+          const claimed = sources[q.source - 1];
+          // לפעמים המודל מצטט נכון אך טועה במספר המקור.
+          const n = claimed && quoteAppears(q.text, claimed.text) ? q.source
+            : sources.findIndex((s) => quoteAppears(q.text, s.text)) + 1;
+          if (n) quotes.push({ source: n, text: q.text.trim() }); else removed++;
+        }
+        const ids = [...new Set([...(p.sources || []).filter((n) => sources[n - 1]), ...quotes.map((q) => q.source)])];
+        if (!ids.length) { removed++; continue; } // אין טענה בלי מקור
+        paragraphs.push({ text: String(p.text || '').trim(), sources: ids, quotes });
+      }
+      return { paragraphs, removed };
+    }
+
+    const cleanPlan = (refs, searches, eras) => ({
+      // מראי מקום אינם מסוננים לפי תקופה, ולכן אינם בשימוש כשנבחרה תקופה.
+      refs: eras.length ? [] : [...new Set(refs || [])].slice(0, 10),
+      searches: (searches || []).map((q) => ({ label: q.label, groups: cleanGroups(q.groups) })).filter((q) => q.groups.length).slice(0, 5),
+    });
+
+    async function ask(cfg, question, history, opts) {
+      const { signal, eras = [], onStep = () => {} } = opts || {};
+      const limit = DEPTHS.includes(cfg.depth) ? cfg.depth : DEFAULT_DEPTH;
+      const steps = [];
+      const recent = (history || []).slice(-3);
+      const past = recent.flatMap((h) => [
+        { role: 'user', parts: [{ text: h.question }] },
+        { role: 'model', parts: [{ text: (h.paragraphs.map((p) => p.text || p.quotes.map((q) => q.text).join(' ')).join('\n') || 'לא נמצאו מקורות.')
+          + (h.sources.length ? '\n(המקורות שהובאו: ' + h.sources.map((s) => s.title).join('; ') + ')' : '') }] },
+      ]);
+      onStep('מתכנן את החיפוש');
+      const raw = await generate(cfg, PLAN_PROMPT, [...past, { role: 'user', parts: [{ text: question }] }], PLAN_SCHEMA, signal);
+      const plan = cleanPlan(raw.refs, raw.searches, eras);
+      let sources = [], answer = { found: false, paragraphs: [] };
+      const extra = [LENGTHS[cfg.length] || LENGTHS.medium];
+      if (cfg.style === 'quotes') extra.push(QUOTES_RULES);
+      if (String(cfg.instructions || '').trim()) {
+        extra.push('הנחיות המשתמש לסגנון ולדגשים. הן אינן מבטלות את כללים 1 עד 6:\n' + String(cfg.instructions).trim().slice(0, 1500));
+      }
+      const respond = async () => {
+        onStep(sources.length ? 'כותב תשובה מתוך ' + sources.length + ' מקורות' : 'מנסח חיפוש אחר');
+        const block = sources.map((s, i) => '[' + (i + 1) + '] ' + (s.reference || s.book) + '\n' + s.text).join('\n\n');
+        const did = steps.map((s) => s.label + (s.words ? ' (' + s.words + ')' : '')).join('; ');
+        answer = await generate(cfg, ANSWER_PROMPT + '\n\n' + extra.join('\n'),
+          [...past, { role: 'user', parts: [{ text: 'השאלה: ' + question + '\n\nחיפושים שכבר נעשו: ' + (did || 'אין') + '\n\nהמקורות:\n' + (block || 'לא נמצא אף קטע.') }] }],
+          ANSWER_SCHEMA, signal);
+        if (!sources.length) answer.found = false;
+      };
+      // שאלת המשך: קודם מנסים לענות מהמקורות שכבר נמצאו.
+      const old = recent.length ? recent[recent.length - 1].sources : [];
+      if (raw.previous && old.length && !eras.length) {
+        sources = old.map((s) => Object.assign({}, s, { reference: s.title }));
+        steps.push({ kind: 'previous', label: 'המקורות מהתשובה הקודמת' });
+        await respond();
+      }
+      if (!answer.found) {
+        sources = (await collect(plan, eras, sources, limit, signal, onStep, steps)).concat(sources);
+        await respond(); // גם בלי מקורות: המודל מקבל הזדמנות לנסח חיפוש אחר
+      }
+      if (!answer.found) {
+        const more = cleanPlan(answer.moreRefs, answer.moreSearches, eras);
+        // בלי הצעה מהמודל: אותם חיפושים, עם שתי קבוצות החובה הראשונות בלבד.
+        if (!more.refs.length && !more.searches.length) {
+          more.searches = plan.searches.filter((q) => q.groups.filter((g) => !g.optional).length > 2)
+            .map((q) => ({ label: q.label, groups: q.groups.filter((g) => !g.optional).slice(0, 2) }));
+        }
+        if (more.refs.length || more.searches.length) {
+          onStep('מנסה חיפוש נוסף');
+          const found = await collect(more, eras, sources, limit, signal, onStep, steps);
+          if (found.length) { sources = found.concat(sources).slice(0, limit + 15); await respond(); }
+        }
+      }
+      const checked = answer.found ? verify(answer, sources) : { paragraphs: [], removed: 0 };
+      if (cfg.style === 'quotes') { // רק ציטוטים שאומתו מילה במילה
+        checked.paragraphs = checked.paragraphs.filter((p) => p.quotes.length)
+          .map((p) => ({ text: '', sources: [...new Set(p.quotes.map((q) => q.source))], quotes: p.quotes }));
+      }
+      const used = [...new Set(checked.paragraphs.flatMap((p) => p.sources))];
+      const renumber = new Map(used.map((n, i) => [n, i + 1]));
+      return {
+        question,
+        paragraphs: checked.paragraphs.map((p) => ({
+          text: p.text, sources: p.sources.map((n) => renumber.get(n)),
+          quotes: p.quotes.map((q) => ({ source: renumber.get(q.source), text: q.text })),
+        })),
+        sources: used.map((n) => { const s = sources[n - 1];
+          return { id: s.id, type: s.type, bookId: s.bookId, bookUid: s.bookUid, index: s.index, title: s.reference || s.book, text: s.text }; }),
+        removed: checked.removed, scanned: sources.length, steps,
+      };
+    }
+
+    async function open(source, quote) {
+      const args = { bookId: source.bookId, type: source.type, index: source.index, navigateToPositionIfReused: true };
+      if (source.id != null) args.id = source.id;
+      if (quote) args.markText = quote.split(/\.{3}|…/)[0].trim(); else args.markSection = true;
+      if (!(await rpc('reader.openBook', args))) throw new BotError('הספר לא נמצא בספרייה.', 'book');
+    }
+
+    return { ask, listModels, open };
+  }
+
+  root.OtzariaBot = { createBot, normalize, cleanQuery, quoteAppears, cleanText, BotError, DEFAULT_MODEL, DEPTHS, DEFAULT_DEPTH };
+})(window);

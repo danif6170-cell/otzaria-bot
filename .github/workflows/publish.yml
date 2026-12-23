@@ -1,0 +1,18 @@
+name: בדיקה ופרסום
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node check.js
+      # התוכנה מושכת רק את הענף הזה, ולכן עריכה שבורה לא מגיעה אליה
+      - run: git push --force origin HEAD:refs/heads/stable

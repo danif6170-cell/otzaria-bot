@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>שאל את אוצריא</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>שאל את אוצריא</h1>
+  <button id="clear" class="flat" type="button">שיחה חדשה</button>
+  <button id="settingsBtn" class="flat" type="button" aria-expanded="false" aria-controls="settings">הגדרות</button>
+</header>
+<section id="settings" hidden>
+  <form id="settingsForm">
+    <label for="key">מפתח גישה לגמיני</label>
+    <input id="key" type="password" dir="ltr" autocomplete="off" spellcheck="false">
+    <p class="hint">המפתח נשמר במחשב הזה, בלי הצפנה, ונשלח רק לגוגל.</p>
+    <label for="model">מודל</label>
+    <select id="model" dir="ltr"></select>
+    <div class="row">
+      <button class="primary" type="submit">שמור ובדוק</button>
+      <button id="removeKey" class="flat" type="button">מחק מפתח</button>
+    </div>
+    <p id="settingsStatus" role="status"></p>
+    <label for="depth">כמה מקורות לקרוא</label>
+    <select id="depth"><option value="15">15, מהיר</option><option value="30">30, רגיל</option><option value="60">60, מעמיק</option></select>
+    <label for="style">סוג התשובה</label>
+    <select id="style"><option value="answer">תשובה מנוסחת עם מקורות</option><option value="quotes">רק לשון הספרים, בלי ניסוח</option></select>
+    <label for="length">אורך התשובה</label>
+    <select id="length"><option value="short">קצרה</option><option value="medium">בינונית</option><option value="long">ארוכה</option></select>
+    <label for="instructions">הנחיות קבועות לתשובה</label>
+    <textarea id="instructions" rows="2" placeholder="לדוגמה: הבא תחילה את לשון הגמרא"></textarea>
+    <p class="hint">ההגדרות האלה נשמרות מיד.</p>
+  </form>
+</section>
+<main id="chat" aria-live="polite"></main>
+<form id="ask">
+  <textarea id="question" rows="2" aria-label="השאלה שלך" placeholder="מה תרצה לברר?"></textarea>
+  <div class="row">
+    <label for="era">היכן לחפש</label>
+    <select id="era"><option value="">כל הספרים</option></select>
+    <span class="grow"></span>
+    <button id="send" class="primary" type="submit">שאל</button>
+  </div>
+  <p class="hint">השאלה והקטעים שנמצאו נשלחים לגוגל. הבוט עלול לטעות בהבנת מקור, ואין לסמוך עליו להלכה למעשה.</p>
+</form>
+<script src="settings.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
