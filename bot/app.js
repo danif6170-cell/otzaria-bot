@@ -212,7 +212,7 @@
       cfg.model = $('model').value;
       if (cfg.model !== OtzariaBot.AUTO && !models.includes(cfg.model)) cfg.model = OtzariaBot.AUTO;
       fillModels(models);
-      await save('gemini', { key: cfg.key, model: cfg.model, models, auto: true });
+      await save('gemini', { key: cfg.key, model: cfg.model, models, auto: true, cloud: window.CLOUD_KEY || '' });
       st.textContent = 'החיבור תקין וההגדרות נשמרו.';
       if (!turns.length) render();
       setTimeout(() => { if (st.className !== 'err') toggleSettings(false); }, 1200);
@@ -245,9 +245,13 @@
     const g = await load('gemini');
     // מי שהתקין לפני שהיה מצב אוטומטי עובר אליו פעם אחת, ויכול לבחור מודל אחר.
     if (g && g.key) { cfg.key = g.key; cfg.model = g.auto ? g.model : OtzariaBot.AUTO; $('key').value = g.key; }
+    // מפתח חדש בענן מחליף את המפתח שבמחשב. מפתח שהוזן ידנית אחר כך נשאר עד שהמפתח בענן יתחלף.
+    const fresh = window.CLOUD_KEY && window.CLOUD_KEY !== (g && g.cloud);
+    if (fresh) { cfg.key = window.CLOUD_KEY; $('key').value = cfg.key; }
+    $('cloudHint').hidden = !window.CLOUD_KEY || cfg.key !== window.CLOUD_KEY;
     fillModels((g && g.models) || []);
-    if (cfg.key && (!g.auto || !cfg.models.some((m) => /^gemma-/.test(m)))) {
-      bot.listModels(cfg.key).then((models) => { fillModels(models); return save('gemini', { key: cfg.key, model: cfg.model, models, auto: true }); }).catch(() => {});
+    if (cfg.key && (fresh || !g.auto || !cfg.models.some((m) => /^gemma-/.test(m)))) {
+      bot.listModels(cfg.key).then((models) => { fillModels(models); return save('gemini', { key: cfg.key, model: cfg.model, models, auto: true, cloud: window.CLOUD_KEY || '' }); }).catch(() => {});
     }
     const p = await load('prefs');
     if (p) Object.assign(cfg, p);

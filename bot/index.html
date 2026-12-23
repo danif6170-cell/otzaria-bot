@@ -16,6 +16,7 @@
   <form id="settingsForm">
     <label for="key">מפתח גישה לגמיני</label>
     <input id="key" type="password" dir="ltr" autocomplete="off" spellcheck="false">
+    <p class="hint" id="cloudHint" hidden>המפתח הגיע מהענן, ואין צורך להזין אותו.</p>
     <p class="hint">המפתח נשמר במחשב הזה, בלי הצפנה, ונשלח רק לגוגל. מפתח מפרויקט בלי אמצעי תשלום הוא חינמי.</p>
     <label for="model">מודל</label>
     <select id="model"></select>
@@ -47,6 +48,7 @@
   </div>
   <p class="hint">השאלה והקטעים שנמצאו נשלחים לגוגל. הבוט עלול לטעות בהבנת מקור, ואין לסמוך עליו להלכה למעשה.</p>
 </form>
+<script src="cloud-key.js"></script>
 <script src="settings.js"></script>
 <script src="core.js"></script>
 <script src="app.js"></script>
