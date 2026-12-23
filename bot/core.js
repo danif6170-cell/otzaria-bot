@@ -5,7 +5,20 @@
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
-  const DEFAULT_MODEL = 'gemini-3.8-flash';
+  const DEFAULT_MODEL = 'gemini-3.8-flash', AUTO = 'auto';
+  // במסלול החינמי לכל מודל יש מכסה יומית נפרדת. לתכנון החיפוש מספיק מודל קל עם מכסה גדולה,
+  // והמודלים החזקים נשמרים לכתיבת התשובה.
+  const rankModel = (m) => {
+    if (/^gemini-.*flash-lite/.test(m)) return 2;
+    if (/^gemini-\d.*(flash|hydrogen)/.test(m)) return 1;
+    return /^gemma-/.test(m) ? 3 : 9; // מודל אחר עלול לעלות כסף ולכן אינו בשימוש
+  };
+  function freeOrder(models, job) {
+    const list = (models || []).filter((m) => rankModel(m) < 9 && !/(preview|exp|latest|-\d{3,}$)/.test(m));
+    const weight = (m) => { const r = rankModel(m); return job === 'plan' ? { 2: 1, 3: 2, 1: 3 }[r] : { 1: 1, 2: 2, 3: 3 }[r]; };
+    const order = list.sort((a, b) => weight(a) - weight(b) || b.localeCompare(a, 'en', { numeric: true }));
+    return order.length ? order : [DEFAULT_MODEL];
+  }
   const DEPTHS = [15, 30, 60], DEFAULT_DEPTH = 30;
   const MAX_SOURCE_CHARS = 2400, MAX_PAGE_CHARS = 4500, MAX_PAGE_LINES = 45, MAX_WORDS = 5, MAX_ALTERNATIVES = 8;
   const PAGE_HEADING = /^דף [א-ת"'׳״]{1,6} ?[.:]?$/;
@@ -153,12 +166,34 @@
         return new BotError('מפתח הגישה לא תקין או שאין לו הרשאה. בדוק אותו בהגדרות.', 'key');
       }
       if (status === 404) return new BotError('המודל שנבחר אינו זמין. בחר מודל אחר בהגדרות.', 'model');
-      if (status === 429) return new BotError('נגמרה מכסת השימוש בגמיני. נסה שוב מאוחר יותר.', 'quota');
+      if (status === 429) {
+        const e = new BotError('נגמרה מכסת השימוש במודל הזה. נסה שוב מאוחר יותר, או בחר בהגדרות את המצב החינמי האוטומטי.', 'quota');
+        e.daily = /PerDay/i.test(body);
+        return e;
+      }
       if (status >= 500) return new BotError('השירות של גמיני עמוס כרגע. נסה שוב בעוד רגע.', 'server');
       return new BotError('גמיני החזיר תשובה לא צפויה (' + status + ').', 'http');
     }
 
-    async function generate(cfg, system, contents, schema, signal) {
+    const resting = new Map(); // מודל שהמכסה שלו נגמרה, ועד מתי לא לנסות אותו
+
+    async function generate(cfg, system, contents, schema, signal, job) {
+      if (cfg.model !== AUTO) return generateWith(cfg.model || DEFAULT_MODEL, cfg, system, contents, schema, signal);
+      const order = freeOrder(cfg.models, job);
+      let last = null;
+      for (const model of order.filter((m) => !(resting.get(m) > Date.now()))) {
+        try { return await generateWith(model, cfg, system, contents, schema, signal); } catch (e) {
+          if (['aborted', 'key', 'network', 'permission', 'blocked'].includes(e.code)) throw e;
+          if (e.code === 'quota') resting.set(model, Date.now() + (e.daily ? 3600000 : 60000));
+          if (e.code === 'model') resting.set(model, Date.now() + 86400000);
+          last = e;
+        }
+      }
+      if (last && last.code !== 'quota' && last.code !== 'model') throw last;
+      throw new BotError('המכסה החינמית של כל המודלים נגמרה כרגע. נסה שוב בעוד דקה. אם זה חוזר, המכסה היומית תתחדש מחר בבוקר.', 'quota');
+    }
+
+    async function generateWith(model, cfg, system, contents, schema, signal) {
       const options = {
         method: 'POST',
         body: JSON.stringify({
@@ -167,7 +202,7 @@
           generationConfig: { responseMimeType: 'application/json', responseSchema: schema },
         }),
       };
-      const url = API + '/' + encodeURIComponent(cfg.model || DEFAULT_MODEL) + ':generateContent';
+      const url = API + '/' + encodeURIComponent(model) + ':generateContent';
       let res = await http(url, cfg.key, options, signal);
       if (res.status >= 500) { await sleep(1500); res = await http(url, cfg.key, options, signal); }
       if (res.status !== 200) throw httpError(res.status, res.body);
@@ -175,7 +210,9 @@
       try {
         const cand = JSON.parse(res.body).candidates[0];
         text = cand.content.parts.filter((p) => !p.thought).map((p) => p.text || '').join('');
-        return JSON.parse(text);
+        const value = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''));
+        value.model = model;
+        return value;
       } catch (_) {
         throw new BotError('גמיני החזיר תשובה חלקית או ריקה. נסה שוב או נסח אחרת.', 'format');
       }
@@ -187,7 +224,7 @@
       return (JSON.parse(res.body).models || [])
         .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
         .map((m) => m.name.replace(/^models\//, ''))
-        .filter((n) => /^gemini-/.test(n) && !/(image|tts|live|audio|embedding|computer|robotics)/.test(n))
+        .filter((n) => /^(gemini|gemma)-/.test(n) && !/(image|tts|live|audio|embedding|computer|robotics)/.test(n))
         .sort().reverse();
     }
 
@@ -403,7 +440,7 @@
           + (h.sources.length ? '\n(המקורות שהובאו: ' + h.sources.map((s) => s.title).join('; ') + ')' : '') }] },
       ]);
       onStep('מתכנן את החיפוש');
-      const raw = await generate(cfg, PLAN_PROMPT, [...past, { role: 'user', parts: [{ text: question }] }], PLAN_SCHEMA, signal);
+      const raw = await generate(cfg, PLAN_PROMPT, [...past, { role: 'user', parts: [{ text: question }] }], PLAN_SCHEMA, signal, 'plan');
       const plan = cleanPlan(raw.refs, raw.searches, eras);
       let sources = [], answer = { found: false, paragraphs: [] };
       const extra = [LENGTHS[cfg.length] || LENGTHS.medium];
@@ -417,7 +454,7 @@
         const did = steps.map((s) => s.label + (s.words ? ' (' + s.words + ')' : '')).join('; ');
         answer = await generate(cfg, ANSWER_PROMPT + '\n\n' + extra.join('\n'),
           [...past, { role: 'user', parts: [{ text: 'השאלה: ' + question + '\n\nחיפושים שכבר נעשו: ' + (did || 'אין') + '\n\nהמקורות:\n' + (block || 'לא נמצא אף קטע.') }] }],
-          ANSWER_SCHEMA, signal);
+          ANSWER_SCHEMA, signal, 'answer');
         if (!sources.length) answer.found = false;
       };
       // שאלת המשך: קודם מנסים לענות מהמקורות שכבר נמצאו.
@@ -459,7 +496,7 @@
         })),
         sources: used.map((n) => { const s = sources[n - 1];
           return { id: s.id, type: s.type, bookId: s.bookId, bookUid: s.bookUid, index: s.index, title: s.reference || s.book, text: s.text }; }),
-        removed: checked.removed, scanned: sources.length, steps,
+        removed: checked.removed, scanned: sources.length, steps, model: answer.model || '',
       };
     }
 
@@ -475,5 +512,5 @@
     return { ask, listModels, open };
   }
 
-  root.OtzariaBot = { createBot, normalize, cleanQuery, quoteAppears, cleanText, BotError, DEFAULT_MODEL, DEPTHS, DEFAULT_DEPTH };
+  root.OtzariaBot = { createBot, normalize, cleanQuery, quoteAppears, cleanText, BotError, DEFAULT_MODEL, AUTO, freeOrder, DEPTHS, DEFAULT_DEPTH };
 })(window);

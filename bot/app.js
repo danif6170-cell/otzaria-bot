@@ -2,7 +2,7 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const bot = OtzariaBot.createBot((m, p) => Otzaria.call(m, p));
-  const cfg = { key: '', model: OtzariaBot.DEFAULT_MODEL, depth: OtzariaBot.DEFAULT_DEPTH, length: 'medium', style: 'answer', instructions: '' };
+  const cfg = { key: '', model: OtzariaBot.AUTO, models: [], depth: OtzariaBot.DEFAULT_DEPTH, length: 'medium', style: 'answer', instructions: '' };
   let turns = [], running = null, booted = false;
 
   const el = (tag, cls, text) => {
@@ -48,6 +48,7 @@
   function renderSteps(turn) {
     const d = el('details', 'steps'), list = el('ul');
     const n = turn.steps.filter((s) => s.kind === 'search').length;
+    if (turn.model) list.append(el('li', '', 'המודל שענה: ' + turn.model));
     d.append(el('summary', '', 'מה נעשה בדרך: ' + turn.steps.length + ' פעולות, ' + n + ' חיפושים, ' + turn.scanned + ' קטעים נקראו'), list);
     for (const s of turn.steps) {
       const li = el('li', '', s.kind === 'ref' ? 'הבאת ' + s.label + (s.found ? '' : ' (לא נמצא בספרייה)')
@@ -180,8 +181,13 @@
   }
 
   function fillModels(list) {
-    const all = [...new Set([cfg.model, ...list])];
-    $('model').replaceChildren(...all.map((m) => { const o = el('option', '', m); o.value = m; return o; }));
+    cfg.models = list;
+    const all = [...new Set([OtzariaBot.AUTO, cfg.model, ...list])];
+    $('model').replaceChildren(...all.map((m) => {
+      const o = el('option', '', m === OtzariaBot.AUTO ? 'אוטומטי, מותאם למסלול החינמי' : m);
+      o.value = m;
+      return o;
+    }));
     $('model').value = cfg.model;
   }
 
@@ -204,9 +210,9 @@
       const models = await bot.listModels(key);
       cfg.key = key;
       cfg.model = $('model').value;
-      if (!models.includes(cfg.model)) cfg.model = models.find((m) => /flash$/.test(m)) || models[0] || cfg.model;
+      if (cfg.model !== OtzariaBot.AUTO && !models.includes(cfg.model)) cfg.model = OtzariaBot.AUTO;
       fillModels(models);
-      await save('gemini', { key: cfg.key, model: cfg.model, models });
+      await save('gemini', { key: cfg.key, model: cfg.model, models, auto: true });
       st.textContent = 'החיבור תקין וההגדרות נשמרו.';
       if (!turns.length) render();
       setTimeout(() => { if (st.className !== 'err') toggleSettings(false); }, 1200);
@@ -237,8 +243,12 @@
     if (booted) return;
     booted = true;
     const g = await load('gemini');
-    if (g && g.key) { cfg.key = g.key; cfg.model = g.model || cfg.model; $('key').value = g.key; }
+    // מי שהתקין לפני שהיה מצב אוטומטי עובר אליו פעם אחת, ויכול לבחור מודל אחר.
+    if (g && g.key) { cfg.key = g.key; cfg.model = g.auto ? g.model : OtzariaBot.AUTO; $('key').value = g.key; }
     fillModels((g && g.models) || []);
+    if (cfg.key && (!g.auto || !cfg.models.some((m) => /^gemma-/.test(m)))) {
+      bot.listModels(cfg.key).then((models) => { fillModels(models); return save('gemini', { key: cfg.key, model: cfg.model, models, auto: true }); }).catch(() => {});
+    }
     const p = await load('prefs');
     if (p) Object.assign(cfg, p);
     $('depth').value = String(cfg.depth); $('length').value = cfg.length; $('style').value = cfg.style; $('instructions').value = cfg.instructions || '';
