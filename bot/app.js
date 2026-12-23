@@ -96,6 +96,14 @@
     return a;
   }
 
+  // כל שאלה היא שורה אחת שנפתחת בלחיצה. רק האחרונה פתוחה מעצמה.
+  function turnBox(question, open) {
+    const w = el('details', 'turn');
+    w.open = open;
+    w.append(el('summary', 'q', question));
+    return w;
+  }
+
   function render() {
     const chat = $('chat');
     chat.replaceChildren();
@@ -112,11 +120,11 @@
       chat.append(e);
       return;
     }
-    for (const t of turns) {
-      const w = el('article', 'turn');
-      w.append(el('div', 'q', t.question), renderAnswer(t));
+    turns.forEach((t, i) => {
+      const w = turnBox(t.question, i === turns.length - 1);
+      w.append(renderAnswer(t));
       chat.append(w);
-    }
+    });
   }
 
   async function ask(question) {
@@ -124,8 +132,9 @@
     running = abort;
     $('send').textContent = 'עצור';
     if (!turns.length) $('chat').replaceChildren();
-    const w = el('article', 'turn'), status = el('p', 'note', 'מתחיל');
-    w.append(el('div', 'q', question), status);
+    document.querySelectorAll('.turn').forEach((x) => { x.open = false; });
+    const w = turnBox(question, true), status = el('p', 'note', 'מתחיל');
+    w.append(status);
     $('chat').append(w);
     w.scrollIntoView({ block: 'start' });
     $('question').value = '';

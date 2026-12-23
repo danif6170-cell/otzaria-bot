@@ -20,8 +20,11 @@ input,select,textarea{background:var(--surface);border:1px solid var(--outline);
 .row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}.grow{flex:1}
 #chat{flex:1;overflow-y:auto;padding:24px 16px}
 #chat>*{max-width:760px;margin-inline:auto}
-.q{font-size:18px;font-weight:600;margin-block:28px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
-.turn:first-child .q{margin-top:0}
+.turn{border-bottom:1px solid var(--outlineVariant);padding-block:4px}
+.q{font-size:18px;font-weight:600;padding:8px 0;cursor:pointer;overflow-wrap:anywhere}
+.turn:not([open])>.q{font-size:16px;font-weight:500;color:var(--onSurfaceVariant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.turn:not([open])>.q:hover{color:var(--onSurface)}
+.turn[open]{padding-bottom:18px}
 .a p{font:var(--size)/1.65 var(--main);margin:0 0 10px;overflow-wrap:anywhere}
 blockquote{margin:0 0 14px;padding:8px 14px;background:var(--surfaceContainerLow);border-radius:8px;font:var(--size)/1.6 var(--main)}
 .cite{background:color-mix(in srgb,var(--primary) 12%,transparent);color:var(--primary);font:600 13px var(--ui);padding:2px 8px;min-height:24px;margin-inline:3px;vertical-align:middle}

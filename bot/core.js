@@ -464,7 +464,9 @@
     }
 
     async function open(source, quote) {
-      const args = { bookId: source.bookId, type: source.type, index: source.index, navigateToPositionIfReused: true };
+      // בספר סרוק החיפוש סופר עמודים מ-0, ופתיחת הספר סופרת מ-1.
+      const index = source.type === 'pdf' ? source.index + 1 : source.index;
+      const args = { bookId: source.bookId, type: source.type, index, navigateToPositionIfReused: true };
       if (source.id != null) args.id = source.id;
       if (quote) args.markText = quote.split(/\.{3}|…/)[0].trim(); else args.markSection = true;
       if (!(await rpc('reader.openBook', args))) throw new BotError('הספר לא נמצא בספרייה.', 'book');
