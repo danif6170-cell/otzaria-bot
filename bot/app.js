@@ -21,6 +21,14 @@
 
   // מפתח שהגיע מהענן אינו נשמר ואינו מוצג.
   const mask = (k) => (k ? String([...k].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7)) : ''); // סימן בלבד, כדי לזהות החלפת מפתח
+  // לכל משתמש מפתח, הגדרות ושיחות משלו. במחשב זר לא נשמר דבר.
+  const slot = (name) => (window.USER ? name + '-' + window.USER : name);
+  const keep = (name, value) => (window.GUEST ? Promise.resolve() : save(slot(name), value));
+  const recall = async (name) => {
+    if (window.GUEST) return null;
+    const v = await load(slot(name));
+    return v == null && window.USER === 1 && name !== 'gemini' ? load(name) : v;
+  };
   const own = () => (cfg.key === window.CLOUD_KEY ? '' : cfg.key);
 
   function applyTheme(t) {
@@ -156,7 +164,7 @@
       if (abort.aborted) return;
       turns.push(turn);
       status.replaceWith(renderAnswer(turn));
-      if (!window.GUEST) await save('turns', turns.slice(-15)).catch(() => {});
+      await keep('turns', turns.slice(-15)).catch(() => {});
     } catch (e) {
       if (abort.aborted) return;
       status.className = 'err';
@@ -201,11 +209,11 @@
   }
 
   $('settingsBtn').onclick = () => toggleSettings($('settings').hidden);
-  $('clear').onclick = async () => { stop(); turns = []; render(); await save('turns', []).catch(() => {}); };
+  $('clear').onclick = async () => { stop(); turns = []; render(); await keep('turns', []).catch(() => {}); };
   $('removeKey').onclick = async () => {
-    await Otzaria.call('storage.remove', { key: 'gemini' });
+    await Otzaria.call('storage.remove', { key: slot('gemini') });
     cfg.key = window.CLOUD_KEY || ''; $('key').value = ''; $('cloudHint').hidden = !cfg.key;
-    $('settingsStatus').className = ''; $('settingsStatus').textContent = 'המפתח נמחק.';
+    $('settingsStatus').className = ''; $('settingsStatus').textContent = cfg.key ? 'המפתח שלך נמחק. מעכשיו פועל המפתח מהענן.' : 'המפתח נמחק.';
     if (!turns.length) render();
   };
   $('settingsForm').onsubmit = async (ev) => {
@@ -222,7 +230,7 @@
       cfg.model = $('model').value;
       if (cfg.model !== OtzariaBot.AUTO && !models.includes(cfg.model)) cfg.model = OtzariaBot.AUTO;
       fillModels(models);
-      await save('gemini', { key: own(), model: cfg.model, models, auto: true, cloud: mask(window.CLOUD_KEY) });
+      await keep('gemini', { key: own(), model: cfg.model, models, auto: true, cloud: mask(window.CLOUD_KEY) });
       st.textContent = 'החיבור תקין וההגדרות נשמרו.';
       if (!turns.length) render();
       setTimeout(() => { if (st.className !== 'err') toggleSettings(false); }, 1200);
@@ -231,7 +239,7 @@
   // נשמר מיד עם כל שינוי, בלי קשר למפתח.
   const savePrefs = () => {
     cfg.depth = Number($('depth').value); cfg.length = $('length').value; cfg.style = $('style').value; cfg.instructions = $('instructions').value;
-    save('prefs', { depth: cfg.depth, length: cfg.length, style: cfg.style, instructions: cfg.instructions })
+    keep('prefs', { depth: cfg.depth, length: cfg.length, style: cfg.style, instructions: cfg.instructions })
       .catch((e) => { $('settingsStatus').className = 'err'; $('settingsStatus').textContent = e.message; });
   };
   ['depth', 'length', 'style', 'instructions'].forEach((id) => { $(id).onchange = savePrefs; });
@@ -252,21 +260,22 @@
     applyTheme(payload.theme);
     if (booted) return;
     booted = true;
-    const g = await load('gemini');
+    const g = await recall('gemini');
     // מי שהתקין לפני שהיה מצב אוטומטי עובר אליו פעם אחת, ויכול לבחור מודל אחר.
     if (g) { cfg.key = g.key || ''; cfg.model = g.auto ? g.model : OtzariaBot.AUTO; }
     // מפתח חדש בענן מחליף את המפתח שבמחשב. מפתח שהוזן ידנית אחר כך נשאר עד שהמפתח בענן יתחלף.
-    const mark = mask(window.CLOUD_KEY), fresh = !!window.CLOUD_KEY && mark !== (g && g.cloud);
+    if (window.GUEST) $('keyHint').textContent = 'אפשר להזין כאן מפתח אחר. במחשב הזה הוא יימחק בסגירה.';
+    const mark = mask(window.CLOUD_KEY), fresh = !!window.CLOUD_KEY && !window.USER && mark !== (g && g.cloud);
     if (window.CLOUD_KEY && (fresh || !cfg.key)) cfg.key = window.CLOUD_KEY;
     $('key').value = own(); $('cloudHint').hidden = !cfg.key || !!own();
     fillModels((g && g.models) || []);
     if (cfg.key && (fresh || !g.auto || !cfg.models.some((m) => /^gemma-/.test(m)))) {
-      bot.listModels(cfg.key).then((models) => { fillModels(models); return save('gemini', { key: own(), model: cfg.model, models, auto: true, cloud: mask(window.CLOUD_KEY) }); }).catch(() => {});
+      bot.listModels(cfg.key).then((models) => { fillModels(models); return keep('gemini', { key: own(), model: cfg.model, models, auto: true, cloud: mask(window.CLOUD_KEY) }); }).catch(() => {});
     }
-    const p = await load('prefs');
+    const p = await recall('prefs');
     if (p) Object.assign(cfg, p);
     $('depth').value = String(cfg.depth); $('length').value = cfg.length; $('style').value = cfg.style; $('instructions').value = cfg.instructions || '';
-    const t = window.GUEST ? null : await load('turns');
+    const t = await recall('turns');
     if (Array.isArray(t) && !turns.length && !running) turns = t;
     if (!running) render();
     if (!cfg.key) toggleSettings(true);
