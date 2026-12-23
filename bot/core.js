@@ -116,10 +116,11 @@
           required: ['text', 'sources', 'quotes'],
         },
       },
+      near: { type: 'ARRAY', items: { type: 'INTEGER' } },
       moreRefs: STRINGS,
       moreSearches: SEARCHES,
     },
-    required: ['found', 'paragraphs', 'moreRefs', 'moreSearches'],
+    required: ['found', 'paragraphs', 'near', 'moreRefs', 'moreSearches'],
   };
 
   function createBot(call) {
@@ -486,6 +487,7 @@
         checked.paragraphs = checked.paragraphs.filter((p) => p.quotes.length)
           .map((p) => ({ text: '', sources: [...new Set(p.quotes.map((q) => q.source))], quotes: p.quotes }));
       }
+      const view = (s) => ({ id: s.id, type: s.type, bookId: s.bookId, bookUid: s.bookUid, index: s.index, title: s.reference || s.book, text: s.text });
       const used = [...new Set(checked.paragraphs.flatMap((p) => p.sources))];
       const renumber = new Map(used.map((n, i) => [n, i + 1]));
       return {
@@ -494,8 +496,8 @@
           text: p.text, sources: p.sources.map((n) => renumber.get(n)),
           quotes: p.quotes.map((q) => ({ source: renumber.get(q.source), text: q.text })),
         })),
-        sources: used.map((n) => { const s = sources[n - 1];
-          return { id: s.id, type: s.type, bookId: s.bookId, bookUid: s.bookUid, index: s.index, title: s.reference || s.book, text: s.text }; }),
+        sources: used.map((n) => view(sources[n - 1])),
+        near: checked.paragraphs.length ? [] : [...new Set(answer.near || [])].filter((n) => sources[n - 1]).slice(0, 4).map((n) => view(sources[n - 1])),
         removed: checked.removed, scanned: sources.length, steps, model: answer.model || '',
       };
     }

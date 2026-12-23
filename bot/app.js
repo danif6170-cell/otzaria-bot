@@ -19,6 +19,10 @@
     try { const r = await Otzaria.call('storage.get', { key }); return r.success ? r.data : null; } catch (_) { return null; }
   };
 
+  // מפתח שהגיע מהענן אינו נשמר ואינו מוצג.
+  const mask = (k) => (k ? String([...k].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7)) : ''); // סימן בלבד, כדי לזהות החלפת מפתח
+  const own = () => (cfg.key === window.CLOUD_KEY ? '' : cfg.key);
+
   function applyTheme(t) {
     if (!t || !t.colorScheme) return;
     const s = document.documentElement.style;
@@ -59,10 +63,23 @@
     return d;
   }
 
+  function sourceBox(s, title) {
+    const d = el('details'), b = el('button', 'flat', 'פתח בספר');
+    d.append(el('summary', '', title), el('p', '', s.text));
+    b.type = 'button';
+    b.onclick = () => openSource(s);
+    d.append(b);
+    return d;
+  }
+
   function renderAnswer(turn) {
     const a = el('div', 'a');
     if (!turn.paragraphs.length) {
       a.append(el('p', '', 'לא מצאתי תשובה לזה בספרים שבאוצריא. אפשר לנסח אחרת, או להשתמש במונח שמופיע בספרים.'));
+      if (turn.near && turn.near.length) {
+        a.append(el('p', '', 'המקורות הקרובים ביותר שנמצאו:'));
+        turn.near.forEach((s) => a.append(sourceBox(s, s.title)));
+      }
       a.append(el('p', 'note', turn.scanned ? 'נבדקו ' + turn.scanned + ' קטעים.' : 'החיפושים לא העלו אף קטע.'));
       if (turn.steps && turn.steps.length) a.append(renderSteps(turn));
       return a;
@@ -82,15 +99,7 @@
     }
     const box = el('div', 'srcs');
     box.append(el('h2', '', 'מקורות'));
-    turn.sources.forEach((s, i) => {
-      const d = el('details');
-      d.append(el('summary', '', (i + 1) + '. ' + s.title), el('p', '', s.text));
-      const b = el('button', 'flat', 'פתח בספר');
-      b.type = 'button';
-      b.onclick = () => openSource(s);
-      d.append(b);
-      box.append(d);
-    });
+    turn.sources.forEach((s, i) => box.append(sourceBox(s, (i + 1) + '. ' + s.title)));
     a.append(box);
     if (turn.steps && turn.steps.length) a.append(renderSteps(turn));
     if (turn.removed) a.append(el('p', 'note', 'הוסרו ' + turn.removed + ' ציטוטים או פסקאות שלא אומתו מול המקורות.'));
@@ -147,7 +156,7 @@
       if (abort.aborted) return;
       turns.push(turn);
       status.replaceWith(renderAnswer(turn));
-      await save('turns', turns.slice(-15)).catch(() => {});
+      if (!window.GUEST) await save('turns', turns.slice(-15)).catch(() => {});
     } catch (e) {
       if (abort.aborted) return;
       status.className = 'err';
@@ -195,24 +204,25 @@
   $('clear').onclick = async () => { stop(); turns = []; render(); await save('turns', []).catch(() => {}); };
   $('removeKey').onclick = async () => {
     await Otzaria.call('storage.remove', { key: 'gemini' });
-    cfg.key = ''; $('key').value = '';
+    cfg.key = window.CLOUD_KEY || ''; $('key').value = ''; $('cloudHint').hidden = !cfg.key;
     $('settingsStatus').className = ''; $('settingsStatus').textContent = 'המפתח נמחק.';
     if (!turns.length) render();
   };
   $('settingsForm').onsubmit = async (ev) => {
     ev.preventDefault();
     const st = $('settingsStatus');
-    const key = $('key').value.trim();
+    const key = $('key').value.trim() || window.CLOUD_KEY || '';
     st.className = '';
     if (!key) { st.className = 'err'; st.textContent = 'הזן מפתח גישה.'; return; }
     st.textContent = 'בודק…';
     try {
       const models = await bot.listModels(key);
       cfg.key = key;
+      $('key').value = own(); $('cloudHint').hidden = !cfg.key || !!own();
       cfg.model = $('model').value;
       if (cfg.model !== OtzariaBot.AUTO && !models.includes(cfg.model)) cfg.model = OtzariaBot.AUTO;
       fillModels(models);
-      await save('gemini', { key: cfg.key, model: cfg.model, models, auto: true, cloud: window.CLOUD_KEY || '' });
+      await save('gemini', { key: own(), model: cfg.model, models, auto: true, cloud: mask(window.CLOUD_KEY) });
       st.textContent = 'החיבור תקין וההגדרות נשמרו.';
       if (!turns.length) render();
       setTimeout(() => { if (st.className !== 'err') toggleSettings(false); }, 1200);
@@ -244,19 +254,19 @@
     booted = true;
     const g = await load('gemini');
     // מי שהתקין לפני שהיה מצב אוטומטי עובר אליו פעם אחת, ויכול לבחור מודל אחר.
-    if (g && g.key) { cfg.key = g.key; cfg.model = g.auto ? g.model : OtzariaBot.AUTO; $('key').value = g.key; }
+    if (g) { cfg.key = g.key || ''; cfg.model = g.auto ? g.model : OtzariaBot.AUTO; }
     // מפתח חדש בענן מחליף את המפתח שבמחשב. מפתח שהוזן ידנית אחר כך נשאר עד שהמפתח בענן יתחלף.
-    const fresh = window.CLOUD_KEY && window.CLOUD_KEY !== (g && g.cloud);
-    if (fresh) { cfg.key = window.CLOUD_KEY; $('key').value = cfg.key; }
-    $('cloudHint').hidden = !window.CLOUD_KEY || cfg.key !== window.CLOUD_KEY;
+    const mark = mask(window.CLOUD_KEY), fresh = !!window.CLOUD_KEY && mark !== (g && g.cloud);
+    if (window.CLOUD_KEY && (fresh || !cfg.key)) cfg.key = window.CLOUD_KEY;
+    $('key').value = own(); $('cloudHint').hidden = !cfg.key || !!own();
     fillModels((g && g.models) || []);
     if (cfg.key && (fresh || !g.auto || !cfg.models.some((m) => /^gemma-/.test(m)))) {
-      bot.listModels(cfg.key).then((models) => { fillModels(models); return save('gemini', { key: cfg.key, model: cfg.model, models, auto: true, cloud: window.CLOUD_KEY || '' }); }).catch(() => {});
+      bot.listModels(cfg.key).then((models) => { fillModels(models); return save('gemini', { key: own(), model: cfg.model, models, auto: true, cloud: mask(window.CLOUD_KEY) }); }).catch(() => {});
     }
     const p = await load('prefs');
     if (p) Object.assign(cfg, p);
     $('depth').value = String(cfg.depth); $('length').value = cfg.length; $('style').value = cfg.style; $('instructions').value = cfg.instructions || '';
-    const t = await load('turns');
+    const t = window.GUEST ? null : await load('turns');
     if (Array.isArray(t) && !turns.length && !running) turns = t;
     if (!running) render();
     if (!cfg.key) toggleSettings(true);
