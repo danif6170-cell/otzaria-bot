@@ -269,7 +269,7 @@
     if (window.CLOUD_KEY && (fresh || !cfg.key)) cfg.key = window.CLOUD_KEY;
     $('key').value = own(); $('cloudHint').hidden = !cfg.key || !!own();
     fillModels((g && g.models) || []);
-    if (cfg.key && (fresh || !g.auto || !cfg.models.some((m) => /^gemma-/.test(m)))) {
+    if (cfg.key && (fresh || !(g && g.auto) || !cfg.models.some((m) => /^gemma-/.test(m)))) {
       bot.listModels(cfg.key).then((models) => { fillModels(models); return keep('gemini', { key: own(), model: cfg.model, models, auto: true, cloud: mask(window.CLOUD_KEY) }); }).catch(() => {});
     }
     const p = await recall('prefs');
