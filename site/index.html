@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' https://api.github.com data: blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<title>הספרים שלי</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<form id="login" hidden>
+  <h1>הספרים שלי</h1>
+  <label for="password">סיסמה</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <label class="check"><input id="remember" type="checkbox"> זכור אותי במחשב הזה</label>
+  <button class="main">כניסה</button>
+  <p id="loginStatus" role="status"></p>
+</form>
+<div id="app" hidden>
+  <header id="strip">
+    <button id="homeBtn" class="icon" title="מסך הבית" aria-label="מסך הבית"><svg><use href="icons.svg#home"/></svg></button>
+    <nav id="shortcuts" aria-label="קטגוריות"></nav>
+    <button id="listBtn" class="icon" title="הצג או הסתר את רשימת הספרים" aria-label="רשימת הספרים"><svg><use href="icons.svg#list"/></svg></button>
+    <button id="addBtn">הוסף ספר מהמחשב</button>
+    <button id="logout">יציאה</button>
+  </header>
+  <aside id="panel">
+    <input id="search" type="search" placeholder="שם ספר או מחבר" aria-label="שם ספר או מחבר" autocomplete="off">
+    <div id="sources" role="group" aria-label="מה להציג">
+      <label><input type="checkbox" value="mine" checked>הספרים שלי</label>
+      <label><input type="checkbox" value="text" checked>אוצריא</label>
+      <label><input type="checkbox" value="hb" checked>היברובוקס</label>
+    </div>
+    <div id="crumb" hidden></div>
+    <div id="list" tabindex="0" role="listbox" aria-label="ספרים"><div id="spacer"></div></div>
+    <p id="count"></p>
+  </aside>
+  <main id="main">
+    <section id="home"></section>
+    <section id="reader" hidden>
+      <div id="bar">
+        <strong id="bookTitle"></strong>
+        <span id="pager"><button id="prev" class="icon" title="הקודם" aria-label="הקודם"><svg><use href="icons.svg#right"/></svg></button><input id="pageNo" inputmode="numeric" aria-label="עמוד"><span id="pageCount"></span><button id="next" class="icon" title="הבא" aria-label="הבא"><svg><use href="icons.svg#left"/></svg></button></span>
+        <select id="toc" aria-label="תוכן העניינים"></select>
+        <form id="findForm" role="search"><input id="find" type="search" placeholder="חיפוש בספר" aria-label="חיפוש בספר"><span id="findStatus" role="status"></span></form>
+      </div>
+      <div id="stage"><div id="tools" role="toolbar" aria-orientation="vertical" aria-label="כלים"></div><div id="view" tabindex="0"></div></div>
+    </section>
+  </main>
+</div>
+<dialog id="snip"><div class="cols"><div><h2>תמונה</h2><div class="pane"><img id="snipImg" alt="הקטע שסומן"></div><div class="row"><button id="copyImg">העתק תמונה</button><button id="saveImg">שמור תמונה</button></div></div><div><h2>הטקסט שזוהה</h2><textarea id="snipText" class="pane"></textarea><div class="row"><button id="copyText">העתק טקסט</button><button id="searchText">חפש ספר בשם הזה</button></div></div></div><p id="snipStatus" role="status"></p><button class="close" aria-label="סגור">סגור</button></dialog>
+<dialog id="add"><form id="addForm"><h2>הוסף ספר מהמחשב</h2><label>קובץ<input id="file" type="file" accept=".pdf,.docx,.txt,.epub" required></label><label>שם הספר<input id="addTitle" required maxlength="150"></label><label>מחבר<input id="addAuthor" maxlength="100"></label><label>נושא<input id="addTopic" maxlength="60" placeholder="כללי"></label><label class="check"><input id="addOcr" type="checkbox" checked> זהה את הטקסט בסריקה, כדי שאפשר יהיה לחפש ולהעתיק</label><p id="addStatus" role="status"></p><div class="row"><button class="main">העלה למאגר</button><button type="button" class="close">ביטול</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

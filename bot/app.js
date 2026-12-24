@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const bot = OtzariaBot.createBot((m, p) => Otzaria.call(m, p));
   const cfg = { key: '', model: OtzariaBot.AUTO, models: [], depth: OtzariaBot.DEFAULT_DEPTH, length: 'medium', style: 'answer', instructions: '' };
-  let turns = [], running = null, booted = false;
+  let turns = [], running = null, booted = false, ready = false;
 
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -256,6 +256,23 @@
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!running) $('ask').requestSubmit(); }
   };
 
+  // שאלה שנכתבה בשורת "שאל את הספרים" של המסך הראשי. נלקחת פעם אחת, ורק אם היא טרייה.
+  let taking = false;
+  async function takeIncoming() {
+    if (taking || !ready || running || document.visibilityState !== 'visible') return;
+    taking = true;
+    try {
+      const v = await load('incoming-question');
+      if (!v || !v.q) return;
+      await Otzaria.call('storage.remove', { key: 'incoming-question' });
+      if (Date.now() - v.at > 5 * 60000) return;
+      $('question').value = v.q;
+      if (cfg.key) ask(v.q); else toggleSettings(true);
+    } finally { taking = false; }
+  }
+  setInterval(takeIncoming, 1500);
+  Otzaria.on('plugin.resumed', takeIncoming);
+
   Otzaria.on('theme.changed', applyTheme);
   Otzaria.on('plugin.boot', async (payload) => {
     applyTheme(payload.theme);
@@ -280,6 +297,8 @@
     if (Array.isArray(t) && !turns.length && !running) turns = t;
     if (!running) render();
     if (!cfg.key) toggleSettings(true);
+    ready = true;
+    takeIncoming();
     try {
       const o = await Otzaria.call('search.getOptions', {});
       if (o.success) (o.data.eras || []).forEach((e) => { const x = el('option', '', e); x.value = e; $('era').append(x); });
