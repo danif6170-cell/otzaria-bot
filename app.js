@@ -185,7 +185,7 @@ async function open(b, at) {
   closeBook(); const mine = ++turn;
   S.book = b; link(b); $('app').classList.remove('showlist'); $('home').hidden = true; $('reader').hidden = false;
   $('bookTitle').textContent = document.title = b.author ? `${b.title}, ${b.author}` : b.title;
-  $('toc').hidden = true; $('find').value = ''; $('findStatus').textContent = ''; $('pageCount').textContent = '';
+  $('pageNo').hidden = b.kind === 'text'; $('toc').hidden = true; $('find').value = ''; $('findStatus').textContent = ''; $('pageCount').textContent = '';
   $('view').className = ''; $('view').replaceChildren(el('p', { textContent: 'הספר נפתח…', style: 'padding:24px' }));
   paint(); buildTools();
   at ||= keep.get('recent', []).find((r) => r.id === b.id)?.n || 0;
