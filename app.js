@@ -8,7 +8,7 @@ let toastTimer;
 const toast = (t) => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4500); };
 const SHORT = { 'תלמוד בבלי': 'ש"ס', 'תלמוד ירושלמי': 'ירושלמי', 'שולחן ערוך': 'שו"ע' };
 const QUICK = ['תנ"ך', 'משנה', 'תלמוד בבלי', 'תלמוד ירושלמי', 'רמב"ם', 'טור', 'שולחן ערוך'];
-const ALIAS = { רמבם: ['משנה תורה'], טור: ['ארבעה טורים'] };
+const ALIAS = { רמבם: ['משנה תורה', 'רמבם'], טור: ['טור', 'ארבעה טורים'] };
 const S = { mine: [], web: new Map(), books: [], hb: [], cats: new Map(), byCat: new Map(), rows: [], cat: null, asked: new Map(), book: null, view: null, two: keep.get('two', false), zoom: keep.get('zoom', 1) };
 
 // ---------- כניסה ----------
@@ -129,8 +129,10 @@ const author = (t) => { const p = (t || '').split(' - ').filter((x) => x && !/^[
 const take = (b, ocr = false) => send({ action: 'add', id: b.id, title: b.title, author: author(b.author), topic: (b.tags || '').split(',')[0], pages: b.pages, ocr }, `${b.title}: בדרך למאגר. הוא יופיע כאן בעוד כמה דקות.`);
 function pick(cat) { S.cat = cat ?? null; $('search').value = ''; buildShortcuts(); refresh(); $('app').classList.remove('nolist'); $('app').classList.add('showlist'); }
 function findCat(title) {
-  const names = [plain(title), ...(ALIAS[plain(title)] || [])]; let level = [...S.cats.values()].filter((c) => c.parent == null);
-  while (level.length) { const hit = level.find((c) => names.includes(plain(c.title))); if (hit) return hit; const ids = new Set(level.map((c) => c.id)); level = [...S.cats.values()].filter((c) => ids.has(c.parent)); }
+  for (const name of ALIAS[plain(title)] || [plain(title)]) {
+    let level = [...S.cats.values()].filter((c) => c.parent == null);
+    while (level.length) { const hit = level.find((c) => plain(c.title) === name); if (hit) return hit; const ids = new Set(level.map((c) => c.id)); level = [...S.cats.values()].filter((c) => ids.has(c.parent)); }
+  }
   return null;
 }
 function buildShortcuts() {
