@@ -39,6 +39,11 @@
 </section>
 <main id="chat" aria-live="polite"></main>
 <form id="ask">
+  <div id="mode" role="radiogroup" aria-label="על מה ההודעה" hidden>
+    <label><input type="radio" name="mode" value="reply" checked><span>המשך על התשובה</span></label>
+    <label><input type="radio" name="mode" value="new"><span>שאלה חדשה</span></label>
+    <span id="about" class="note"></span>
+  </div>
   <textarea id="question" rows="2" aria-label="השאלה שלך" placeholder="מה תרצה לברר?"></textarea>
   <div class="row">
     <label for="era">היכן לחפש</label>

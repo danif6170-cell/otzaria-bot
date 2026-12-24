@@ -46,3 +46,10 @@ textarea{display:block;width:100%;resize:vertical;max-height:30vh;font-size:16px
 
 .steps{margin-top:12px;font-size:14px}.steps summary{cursor:pointer;color:var(--onSurfaceVariant);padding:4px 0}.steps ul{margin:4px 0;padding-inline-start:20px}.steps li{margin-bottom:6px}
 #settings{max-height:55vh;overflow-y:auto}
+
+#mode{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap}#mode label{cursor:pointer}#mode input{position:absolute;opacity:0;width:1px;height:1px}
+#mode label span{display:block;padding:4px 14px;border:1px solid var(--outlineVariant);border-radius:8px}#mode input:checked+span{background:color-mix(in srgb,var(--primary) 16%,transparent);border-color:var(--primary);font-weight:600}#mode input:focus-visible+span{outline:2px solid var(--primary);outline-offset:2px}
+#about{margin:0;flex:1;min-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reply{margin-top:20px;border-inline-start:3px solid color-mix(in srgb,var(--primary) 35%,transparent);padding-inline-start:16px}
+.said{background:color-mix(in srgb,var(--primary) 12%,transparent);border-radius:8px;padding:8px 14px;margin:0 0 12px;font-weight:600;width:fit-content;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.replyBtn{margin-top:14px;border:1px solid var(--outlineVariant)}

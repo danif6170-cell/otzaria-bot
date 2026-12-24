@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const bot = OtzariaBot.createBot((m, p) => Otzaria.call(m, p));
   const cfg = { key: '', model: OtzariaBot.AUTO, models: [], depth: OtzariaBot.DEFAULT_DEPTH, length: 'medium', style: 'answer', instructions: '' };
-  let turns = [], running = null, booted = false, ready = false;
+  let turns = [], target = null, running = null, booted = false, ready = false;
 
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -139,11 +139,33 @@
       chat.append(e);
       return;
     }
-    turns.forEach((t, i) => {
-      const w = turnBox(t.question, i === turns.length - 1);
-      w.append(renderAnswer(t));
-      chat.append(w);
-    });
+    turns.forEach((t) => chat.append(renderTurn(t, t === target)));
+    showMode();
+  }
+
+  // שאלה, התשובה עליה, וכל השיחה שנמשכה מהתשובה
+  function renderTurn(t, open) {
+    const w = turnBox(t.question, open);
+    w.append(renderAnswer(t));
+    for (const r of t.replies || []) w.append(replyBox(r.question, renderAnswer(r)));
+    const b = el('button', 'flat replyBtn', 'המשך על התשובה הזו');
+    b.type = 'button';
+    b.onclick = () => { target = t; setMode('reply'); $('question').focus(); };
+    w.append(b);
+    return w;
+  }
+  function replyBox(question, content) {
+    const r = el('div', 'reply');
+    r.append(el('p', 'said', question), content);
+    return r;
+  }
+  const replying = () => !!target && document.querySelector('#mode input:checked').value === 'reply';
+  function setMode(v) { document.querySelector('#mode input[value=' + v + ']').checked = true; showMode(); }
+  function showMode() {
+    $('mode').hidden = !target;
+    $('question').placeholder = replying() ? 'שאל, הקשה או בקש הסבר על התשובה' : 'מה תרצה לברר?';
+    $('about').textContent = replying() ? 'על: ' + target.question : '';
+    if (!running) $('send').textContent = replying() ? 'השב' : 'שאל';
   }
 
   async function ask(question) {
@@ -152,19 +174,26 @@
     $('send').textContent = 'עצור';
     if (!turns.length) $('chat').replaceChildren();
     document.querySelectorAll('.turn').forEach((x) => { x.open = false; });
-    const w = turnBox(question, true), status = el('p', 'note', 'מתחיל');
-    w.append(status);
-    $('chat').append(w);
-    w.scrollIntoView({ block: 'start' });
+    const root = replying() ? target : null, at = root ? turns.indexOf(root) : -1, status = el('p', 'note', 'מתחיל');
+    let w;
+    if (root) {
+      const box = $('chat').children[at];
+      box.open = true;
+      w = replyBox(question, status);
+      box.insertBefore(w, box.lastElementChild);
+    } else { w = turnBox(question, true); w.append(status); $('chat').append(w); }
+    abort.box = w;
+    w.scrollIntoView({ block: root ? 'nearest' : 'start' });
     $('question').value = '';
     try {
       const era = $('era').value;
-      const turn = await bot.ask(cfg, question, turns, {
-        signal: abort, eras: era ? [era] : [], onStep: (s) => { if (!abort.aborted) status.textContent = s + '…'; },
+      const turn = await bot.ask(cfg, question, root ? [root, ...(root.replies || [])] : turns, {
+        reply: !!root, signal: abort, eras: era ? [era] : [], onStep: (s) => { if (!abort.aborted) status.textContent = s + '…'; },
       });
       if (abort.aborted) return;
-      turns.push(turn);
-      status.replaceWith(renderAnswer(turn));
+      if (root) { (root.replies = root.replies || []).push(turn); status.replaceWith(renderAnswer(turn)); } else {
+        turns.push(turn); target = turn; w.replaceWith(renderTurn(turn, true)); setMode('reply');
+      }
       await keep('turns', turns.slice(-15)).catch(() => {});
     } catch (e) {
       if (abort.aborted) return;
@@ -174,18 +203,18 @@
       if (!$('question').value) $('question').value = question;
       if (e.code === 'key' || e.code === 'model') toggleSettings(true);
     } finally {
-      if (running === abort) { running = null; $('send').textContent = 'שאל'; }
+      if (running === abort) { running = null; showMode(); }
     }
   }
 
   function stop() {
     if (!running) return;
+    const last = running.box;
     running.aborted = true;
     running = null;
-    $('send').textContent = 'שאל';
-    const last = $('chat').lastElementChild;
+    showMode();
     if (last) {
-      const q = last.querySelector('.q');
+      const q = last.querySelector('.said,.q');
       if (q && !$('question').value) $('question').value = q.textContent;
       last.remove();
     }
@@ -209,8 +238,9 @@
     $('model').value = cfg.model;
   }
 
+  $('mode').onchange = showMode;
   $('settingsBtn').onclick = () => toggleSettings($('settings').hidden);
-  $('clear').onclick = async () => { stop(); turns = []; render(); await keep('turns', []).catch(() => {}); };
+  $('clear').onclick = async () => { stop(); turns = []; target = null; render(); showMode(); await keep('turns', []).catch(() => {}); };
   $('removeKey').onclick = async () => {
     await Otzaria.call('storage.remove', { key: slot('gemini') });
     cfg.key = window.CLOUD_KEY || ''; $('key').value = ''; $('cloudHint').hidden = !cfg.key;
@@ -267,6 +297,7 @@
       await Otzaria.call('storage.remove', { key: 'incoming-question' });
       if (Date.now() - v.at > 5 * 60000) return;
       $('question').value = v.q;
+      setMode('new');
       if (cfg.key) ask(v.q); else toggleSettings(true);
     } finally { taking = false; }
   }
@@ -294,7 +325,7 @@
     if (p) Object.assign(cfg, p);
     $('depth').value = String(cfg.depth); $('length').value = cfg.length; $('style').value = cfg.style; $('instructions').value = cfg.instructions || '';
     const t = await recall('turns');
-    if (Array.isArray(t) && !turns.length && !running) turns = t;
+    if (Array.isArray(t) && !turns.length && !running) { turns = t; target = t[t.length - 1] || null; }
     if (!running) render();
     if (!cfg.key) toggleSettings(true);
     ready = true;

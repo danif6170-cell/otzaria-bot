@@ -124,6 +124,15 @@
     required: ['found', 'paragraphs', 'missing', 'near', 'moreRefs', 'moreSearches'],
   };
 
+  const REPLY_PLAN = `
+הודעת המשתמש היא תגובה לתשובה האחרונה שלך, חלק משיחה עליה. הבן אותה לפי השיחה: "זה", "שם", "מה שאמרת" מתייחסים למה שנאמר.
+המקורות הקודמים יימסרו ממילא. החזר refs ו-searches רק למה שחסר כדי להשיב לו: מקום שהוא מפנה אליו, או עניין חדש שהעלה. בחיפוש כתוב את הנושא במפורש, לפי השיחה.
+אם הוא רק מבקש הסבר, קיצור או הבהרה של מה שכבר הובא, החזר previous אמת ורשימות ריקות.`;
+  const REPLY_RULES = `זו שיחה: המשתמש מגיב לתשובה האחרונה שלך, והודעתו מופיעה כ"השאלה".
+השב ישירות לדבריו, כמו חברותא. אל תחזור על התשובה הקודמת, אלא אם ביקש.
+אם הוא מקשה, חולק או מפנה למקור, בדוק את דבריו מול לשון המקורות. אם הוא צודק, אמור זאת ותקן את מה שכתבת. אם לא, הראה מהמקורות מדוע.
+גם כאן כל טענה נשענת על מקור מהרשימה.`;
+
   function createBot(call) {
     // אוצריא מגבילה את קצב הבקשות של תוסף. בלי המתנה, קטעים היו נעלמים בלי הודעה.
     async function rpc(method, payload) {
@@ -432,21 +441,23 @@
     });
 
     async function ask(cfg, question, history, opts) {
-      const { signal, eras = [], onStep = () => {} } = opts || {};
+      const { signal, eras = [], onStep = () => {}, reply = false } = opts || {};
       const limit = DEPTHS.includes(cfg.depth) ? cfg.depth : DEFAULT_DEPTH;
       const steps = [];
-      const recent = (history || []).slice(-3);
+      const recent = (history || []).slice(reply ? -6 : -3);
       const past = recent.flatMap((h) => [
         { role: 'user', parts: [{ text: h.question }] },
         { role: 'model', parts: [{ text: (h.paragraphs.map((p) => p.text || p.quotes.map((q) => q.text).join(' ')).join('\n') || 'לא נמצאו מקורות.')
           + (h.sources.length ? '\n(המקורות שהובאו: ' + h.sources.map((s) => s.title).join('; ') + ')' : '') }] },
       ]);
       onStep('מתכנן את החיפוש');
-      const raw = await generate(cfg, PLAN_PROMPT, [...past, { role: 'user', parts: [{ text: question }] }], PLAN_SCHEMA, signal, 'plan');
+      const raw = await generate(cfg, PLAN_PROMPT + (reply ? '\n' + REPLY_PLAN : ''), [...past, { role: 'user', parts: [{ text: question }] }], PLAN_SCHEMA, signal, 'plan');
       const plan = cleanPlan(raw.refs, raw.searches, eras);
       let sources = [], answer = { found: false, paragraphs: [] };
       const extra = [LENGTHS[cfg.length] || LENGTHS.medium];
-      if (cfg.style === 'quotes') extra.push(QUOTES_RULES);
+      const quotesOnly = cfg.style === 'quotes' && !reply; // בשיחה חייבים גם ניסוח
+      if (reply) extra.push(REPLY_RULES);
+      if (quotesOnly) extra.push(QUOTES_RULES);
       if (String(cfg.instructions || '').trim()) {
         extra.push('הנחיות המשתמש לסגנון ולדגשים. הן אינן מבטלות את כללים 1 עד 6:\n' + String(cfg.instructions).trim().slice(0, 1500));
       }
@@ -461,12 +472,23 @@
       };
       // שאלת המשך: קודם מנסים לענות מהמקורות שכבר נמצאו.
       const old = recent.length ? recent[recent.length - 1].sources : [];
-      if (raw.previous && old.length && !eras.length) {
+      if (reply) {
+        // בשיחה כל המקורות שכבר הובאו נשארים לפניו, ונוסף עליהם רק מה שחסר.
+        const had = new Map();
+        for (const t of recent.slice().reverse()) for (const s of [...t.sources, ...(t.near || [])]) {
+          const id = s.bookId + '|' + s.index;
+          if (!had.has(id)) had.set(id, Object.assign({}, s, { reference: s.title }));
+        }
+        sources = [...had.values()].slice(0, 40);
+        if (sources.length) steps.push({ kind: 'previous', label: 'המקורות שכבר הובאו בשיחה' });
+        if (plan.refs.length || plan.searches.length) sources = (await collect(plan, eras, sources, limit, signal, onStep, steps)).concat(sources);
+        if (sources.length) await respond();
+      } else if (raw.previous && old.length && !eras.length) {
         sources = old.map((s) => Object.assign({}, s, { reference: s.title }));
         steps.push({ kind: 'previous', label: 'המקורות מהתשובה הקודמת' });
         await respond();
       }
-      if (!answer.found) {
+      if (!answer.found && !(reply && sources.length)) {
         sources = (await collect(plan, eras, sources, limit, signal, onStep, steps)).concat(sources);
         await respond(); // גם בלי מקורות: המודל מקבל הזדמנות לנסח חיפוש אחר
       }
@@ -495,7 +517,7 @@
         }
       }
       const checked = answer.found ? verify(answer, sources) : { paragraphs: [], removed: 0 };
-      if (cfg.style === 'quotes') { // רק ציטוטים שאומתו מילה במילה
+      if (quotesOnly) { // רק ציטוטים שאומתו מילה במילה
         checked.paragraphs = checked.paragraphs.filter((p) => p.quotes.length)
           .map((p) => ({ text: '', sources: [...new Set(p.quotes.map((q) => q.source))], quotes: p.quotes }));
       }
