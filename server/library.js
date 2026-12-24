@@ -8,8 +8,8 @@ export const plain = (t) => String(t || '').normalize('NFC').replace(/<[^>]+>/g,
 let ready;
 export function library() {
   return ready ||= (async () => {
-    const d = await json('library.gz'); let base = 0; const books = [], byId = new Map(), byTitle = new Map();
-    for (const [id, cat, title, author, lines, lock] of d.books) { const b = { id, cat, title, author, lines, lock, base, at: books.length }; base += lines; books.push(b); byId.set(id, b); const k = plain(title); if (!byTitle.has(k)) byTitle.set(k, b); }
+    const d = await json('library.gz'); let base = 0; const cats = new Map(d.cats.map((c) => [c[0], c])), top = (c) => { let x = cats.get(c); while (x && cats.get(x[1])) x = cats.get(x[1]); return x ? x[2] : ''; }; const books = [], byId = new Map(), byTitle = new Map();
+    for (const [id, cat, title, author, lines, lock] of d.books) { const b = { id, cat, title, author, lines, lock, base, at: books.length, basic: !/ על | \(/.test(title) && !/^(חידושי|פירוש|ביאור|אוצר|קובץ|מפתח)/.test(title) && /^(תלמוד|תנך|משנה|תוספתא|הלכה|מדרש)/.test(plain(top(cat))) ? 9 : /^(רש"י|תוספות|רשב"ם) על /.test(title) ? 7 : 0 }; base += lines; books.push(b); byId.set(id, b); const k = plain(title); if (!byTitle.has(k)) byTitle.set(k, b); }
     return { books, byId, byTitle, total: base };
   })().catch((e) => { ready = null; throw e; });
 }
@@ -32,7 +32,9 @@ export async function resolve(ref) {
   for (const [a, b] of swap) q = q.replace(a, b);
   const { byTitle } = await library(), words = q.split(' ').filter((w) => w !== 'דף');
   for (let n = words.length; n > 0; n--) {
-    const name = words.slice(0, n).join(' '), book = byTitle.get(name) || (/^משנה תורה /.test(name) && byTitle.get(name.replace('משנה תורה ', 'משנה תורה הלכות '))); if (!book) continue;
+    const name = words.slice(0, n).join(' '); let book = byTitle.get(name) || (/^משנה תורה /.test(name) && byTitle.get(name.replace('משנה תורה ', 'משנה תורה הלכות ')));
+    if (!book && n > 1 && name.length > 6) for (const [k, b] of byTitle) if (k.startsWith(name + ' ')) { book = b; break; } // "קצות החושן" בלי "על..."
+    if (!book) continue;
     const rest = words.slice(n), toc = (await info(book.id)).toc; if (!rest.length) return [{ book, index: toc[0]?.[2] || 0 }];
     const dh = rest.indexOf('דה'), place = dh < 0 ? rest : rest.slice(0, dh);
     const amud = toc.find(([, t]) => /^דף /.test(t)) && place.length ? `${place[0]}${place[1] === 'ב' ? ':' : '.'}` : null;
@@ -92,7 +94,7 @@ async function searchNow(groups, { limit = 40, loose = false, allow = () => true
   else for (let i = 0; i < sets.length; i++) { const some = sets.filter((_, k) => k !== i); if (some.every((s) => s.size)) for (const [n, t] of both(some)) count.set(n, Math.max(count.get(n) || 0, t)); }
   const find = (n) => { let a = 0, b = books.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (books[m].base <= n) a = m; else b = m - 1; } return books[a]; };
   // ספר שסודר קודם בספרייה הוא בדרך כלל יסודי יותר
-  const ranked = []; for (const [n, x] of count) { const b = find(n); if (allow(b)) ranked.push([x * 10 - b.at / books.length * 6, n, b]); }
+  const ranked = []; for (const [n, x] of count) { const b = find(n); if (allow(b)) ranked.push([x * 10 + b.basic - b.at / books.length * 6, n, b]); }
   ranked.sort((a, b) => b[0] - a[0]); const per = new Map(), hits = [];
   for (const [, n, book] of ranked) { const k = per.get(book.id) || 0; if (k >= 6) continue; per.set(book.id, k + 1); hits.push({ book, index: n - book.base }); if (hits.length >= limit) break; }
   return { total: ranked.length, hits };
