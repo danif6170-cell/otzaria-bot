@@ -1,0 +1,124 @@
+import * as pdfjs from './vendor/pdf.min.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', import.meta.url).href;
+const here = (p) => new URL(`./vendor/${p}/`, import.meta.url).href;
+const GAP = 12;
+
+// קורא PDF: כל הדפים ברצף, ורק מה שנראה לעין מצויר.
+export class PdfView {
+  constructor(box, parts, { onPage, page = 1, zoom = 'width', two = false }) {
+    Object.assign(this, { box, parts, onPage, want: page, zoom, two, sheets: [], live: new Set(), query: '' });
+    this.root = document.createElement('div'); this.root.id = 'pages';
+    box.replaceChildren(this.root);
+    this.onScroll = () => { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(() => this.update()); };
+    box.addEventListener('scroll', this.onScroll, { passive: true });
+    this.sizes = new ResizeObserver(() => { if (this.doc && typeof this.zoom === 'string') this.layout(); });
+    this.sizes.observe(box);
+  }
+  async open() {
+    const range = new pdfjs.PDFDataRangeTransport(this.parts.size, new Uint8Array(0));
+    range.requestDataRange = (from, to) => { this.parts.range(from, to).then((d) => range.onDataRange(from, d), (e) => { this.failed = e; this.task?.destroy(); }); };
+    this.task = pdfjs.getDocument({ range, rangeChunkSize: 1 << 18, disableAutoFetch: true, disableStream: true, cMapUrl: here('cmaps'), standardFontDataUrl: here('standard_fonts'), wasmUrl: here('wasm'), isEvalSupported: false });
+    try { this.doc = await this.task.promise; } catch (e) { throw this.failed || e; }
+    const first = await this.doc.getPage(1), v = first.getViewport({ scale: 1 });
+    this.base = { w: v.width, h: v.height };
+    this.count = this.doc.numPages;
+    this.layout(true);
+    return this;
+  }
+  // כל הדפים ברוחב אחיד, כדי שהמסך לא יזוז כשמתגלה דף במידה אחרת
+  layout(first) {
+    const at = this.want;
+    const w = this.box.clientWidth - 2 * GAP - 4, h = this.box.clientHeight - 2 * GAP;
+    const across = this.two ? 2 * this.base.w + 4 : this.base.w;
+    this.scale = this.zoom === 'width' ? w / across : this.zoom === 'page' ? Math.min(w / across, h / this.base.h) : this.zoom;
+    this.scale = Math.max(0.1, Math.min(6, this.scale));
+    for (const s of this.sheets) this.clear(s);
+    const old = this.sheets; this.sheets = []; const rows = [];
+    for (let i = 0; i < this.count; i++) {
+      const el = document.createElement('div'); el.className = 'page'; el.dataset.page = i + 1;
+      const ratio = old[i]?.ratio || this.base.h / this.base.w;
+      this.sheets.push({ n: i + 1, el, ratio }); this.fit(this.sheets[i]);
+      if (this.two) { if (i % 2 === 0) { const r = document.createElement('div'); r.className = 'spread'; rows.push(r); } rows.at(-1).append(el); } else rows.push(el);
+    }
+    this.root.replaceChildren(...rows);
+    this.go(at, true);
+    if (!first) this.update();
+  }
+  fit(s) { const w = Math.round(this.base.w * this.scale); s.el.style.width = `${w}px`; s.el.style.height = `${Math.round(w * s.ratio)}px`; }
+  top(s) { return s.el.getBoundingClientRect().top - this.box.getBoundingClientRect().top + this.box.scrollTop; }
+  go(n, quiet) {
+    n = Math.max(1, Math.min(this.count, Math.round(n) || 1)); this.want = n;
+    const s = this.sheets[n - 1]; this.box.scrollTop = this.top(s) - GAP;
+    const r = s.el.getBoundingClientRect(), b = this.box.getBoundingClientRect();
+    if (r.width <= b.width) this.box.scrollLeft += r.left + r.width / 2 - b.left - b.width / 2;
+    this.onPage(n, this.count); if (!quiet) this.update(); else requestAnimationFrame(() => this.update());
+  }
+  setZoom(z) { this.zoom = z; this.layout(); }
+  zoomBy(f) { this.setZoom(this.scale * f); }
+  setTwo(two) { this.two = two; this.layout(); }
+  update() {
+    if (!this.doc) return;
+    const b = this.box.getBoundingClientRect(), near = []; let best = null, most = 0;
+    for (const s of this.sheets) {
+      const r = s.el.getBoundingClientRect();
+      if (r.bottom < b.top - b.height || r.top > b.bottom + b.height) { if (this.live.has(s)) this.clear(s); continue; }
+      near.push(s);
+      const seen = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
+      if (seen > most + 1) { most = seen; best = s; }
+    }
+    if (best) { this.want = best.n; this.onPage(best.n, this.count); }
+    near.sort((x, y) => Math.abs(x.n - this.want) - Math.abs(y.n - this.want)).forEach((s) => this.draw(s));
+  }
+  clear(s) { s.run = null; s.task?.cancel(); s.task = null; s.layer?.cancel?.(); s.layer = null; s.el.replaceChildren(); this.live.delete(s); }
+  async draw(s) {
+    if (this.live.has(s)) return;
+    this.live.add(s); const run = s.run = {};
+    try {
+      const page = await this.doc.getPage(s.n); if (s.run !== run) return;
+      let v = page.getViewport({ scale: 1 });
+      if (Math.abs(v.height / v.width - s.ratio) > 0.002) {
+        const above = s.el.getBoundingClientRect().bottom < this.box.getBoundingClientRect().top + 1, before = s.el.offsetHeight;
+        s.ratio = v.height / v.width; this.fit(s); if (above) this.box.scrollTop += s.el.offsetHeight - before;
+      }
+      const wide = this.base.w * this.scale, dpr = Math.min(window.devicePixelRatio || 1, Math.sqrt(16e6 / (wide * wide * s.ratio)));
+      v = page.getViewport({ scale: wide / v.width });
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(v.width * dpr); canvas.height = Math.round(v.height * dpr);
+      s.task = page.render({ canvas, viewport: v, transform: dpr === 1 ? null : [dpr, 0, 0, dpr, 0, 0] });
+      await s.task.promise; if (s.run !== run) return;
+      s.el.prepend(canvas);
+      const layer = document.createElement('div'); layer.className = 'textLayer'; layer.style.setProperty('--total-scale-factor', v.scale);
+      s.layer = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport: v });
+      await s.layer.render(); if (s.run !== run) return;
+      s.el.append(layer); this.mark(s);
+    } catch (e) {
+      if (e?.name === 'RenderingCancelledException' || s.run !== run) return;
+      this.live.delete(s); console.error(e);
+      if (!s.el.childElementCount) s.el.textContent = 'הדף לא נטען. גלול שוב כדי לנסות.';
+    }
+  }
+  mark(s) { if (!this.query) return; for (const x of s.el.querySelectorAll('.textLayer span')) if (plain(x.textContent).includes(this.query)) x.classList.add('hit'); }
+  async text(n) { const c = await (await this.doc.getPage(n)).getTextContent(); return c.items.map((i) => i.str + (i.hasEOL ? '\n' : '')).join(''); }
+  async outline() {
+    const list = [];
+    const walk = async (items, level) => { for (const i of items || []) { if (list.length > 1500) return; try { const d = typeof i.dest === 'string' ? await this.doc.getDestination(i.dest) : i.dest; if (d) list.push([level, i.title, (typeof d[0] === 'number' ? d[0] : await this.doc.getPageIndex(d[0])) + 1]); } catch { /* כותרת בלי יעד */ } await walk(i.items, level + 1); } };
+    await walk(await this.doc.getOutline(), 0); return list;
+  }
+  // קטע שסומן: תמונה חדה מהמקור, והטקסט שכבר קיים בקובץ
+  async region(rect) {
+    let best = null, most = 0;
+    for (const s of this.sheets) { const r = s.el.getBoundingClientRect(), w = Math.min(r.right, rect.right) - Math.max(r.left, rect.left), h = Math.min(r.bottom, rect.bottom) - Math.max(r.top, rect.top); if (w > 0 && h > 0 && w * h > most) { most = w * h; best = [s, r]; } }
+    if (!best) return null;
+    const [s, r] = best, x = Math.max(0, rect.left - r.left) / r.width, y = Math.max(0, rect.top - r.top) / r.height;
+    const w = Math.min(1, (rect.right - r.left) / r.width) - x, h = Math.min(1, (rect.bottom - r.top) / r.height) - y;
+    const page = await this.doc.getPage(s.n), one = page.getViewport({ scale: 1 });
+    const scale = Math.min(300 / 72, Math.sqrt(12e6 / (one.width * w * one.height * h)));
+    const v = page.getViewport({ scale, offsetX: -x * one.width * scale, offsetY: -y * one.height * scale });
+    const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(one.width * w * scale)); canvas.height = Math.max(1, Math.round(one.height * h * scale));
+    await page.render({ canvas, viewport: v }).promise;
+    const c = await page.getTextContent();
+    const text = c.items.filter((i) => { const [px, py] = one.convertToViewportPoint(i.transform[4] + i.width / 2, i.transform[5] + i.height / 2); return px >= x * one.width && px <= (x + w) * one.width && py >= y * one.height && py <= (y + h) * one.height; }).map((i) => i.str + (i.hasEOL ? '\n' : ' ')).join('').replace(/ +/g, ' ').trim();
+    return { canvas, text, page: s.n };
+  }
+  close() { this.box.removeEventListener('scroll', this.onScroll); this.sizes.disconnect(); for (const s of this.sheets) this.clear(s); this.task?.destroy(); this.doc = null; }
+}
+export const plain = (t) => t.normalize('NFC').replace(/[\u0591-\u05bd\u05bf-\u05c7"'׳״“”’]/g, '').replace(/[\u05be-]/g, ' ').replace(/\s+/g, ' ').toLowerCase().trim();
