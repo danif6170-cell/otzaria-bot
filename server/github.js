@@ -1,0 +1,37 @@
+// הגישה למאגר הספרים הפרטי. המפתח נמצא רק בשרת ולעולם אינו נשלח לדפדפן.
+const REPO = process.env.BOOKS_REPO || 'danif6170-cell/otzaria-books';
+const API = (process.env.GITHUB_API || 'https://api.github.com') + `/repos/${REPO}`;
+const KEY = (process.env.BOOKS_KEY || '').trim();
+export class GitError extends Error { constructor(status) { super(status === 401 ? 'מפתח המאגר אינו פעיל' : status === 404 ? 'לא נמצא' : `גיטהאב ענה בשגיאה ${status}`); this.status = status; } }
+export async function gh(path, { method = 'GET', body, raw } = {}) {
+  for (let i = 0; ; i++) {
+    let r;
+    try {
+      r = await fetch(API + path, { method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(90000),
+        headers: { Authorization: `Bearer ${KEY}`, 'User-Agent': 'books-site', Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' } });
+    } catch (e) { if (i < 2) { await new Promise((ok) => setTimeout(ok, 600 * 2 ** i)); continue; } throw new Error('אין תשובה מגיטהאב'); }
+    if (r.ok) return r;
+    await r.body?.cancel();
+    if (r.status >= 500 && i < 2) continue;
+    throw new GitError(r.status);
+  }
+}
+export const file = async (ref, path) => Buffer.from(await (await gh(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { raw: true })).arrayBuffer());
+export async function put(ref, path, text, message) {
+  for (let i = 0; ; i++) {
+    let sha;
+    try { sha = (await (await gh(`/contents/${path}?ref=${ref}`)).json()).sha; } catch (e) { if (e.status !== 404) throw e; }
+    try { await gh(`/contents/${path}`, { method: 'PUT', body: { message, branch: ref, sha, content: Buffer.from(text).toString('base64') } }); return; }
+    catch (e) { if (![409, 422].includes(e.status) || i > 4) throw e; await new Promise((ok) => setTimeout(ok, 600 * (i + 1))); }
+  }
+}
+export async function remove(ref, path) { const sha = (await (await gh(`/contents/${path}?ref=${ref}`)).json()).sha; await gh(`/contents/${path}`, { method: 'DELETE', body: { message: 'הודעה נסגרה', branch: ref, sha } }); }
+// זיכרון קטן, לפי נפח, למה שנקרא שוב ושוב
+export function cache(max) {
+  const kept = new Map(); let size = 0;
+  return (key, load) => {
+    const hit = kept.get(key); if (hit) { kept.delete(key); kept.set(key, hit); return hit.value; }
+    const item = { value: null, size: 0 }; item.value = load().then((v) => { item.size = v.length || 0; size += item.size; for (const [k, o] of kept) { if (size <= max || o === item) break; kept.delete(k); size -= o.size; } return v; });
+    kept.set(key, item); item.value.catch(() => kept.delete(key)); return item.value;
+  };
+}
