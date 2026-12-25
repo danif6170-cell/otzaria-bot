@@ -6,7 +6,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { cache, file, gh, put, remove } from './github.js';
-import { gematria, library, packed, plain, search, spellings, value, where, line } from './library.js';
+import { bare, gematria, library, packed, plain, search, spellings, value, where, line } from './library.js';
 import * as bot from './bot.js';
 import * as hebrew from './hebrew.js';
 
@@ -174,7 +174,7 @@ async function addAsk(u, kind, data, text) {
 async function waiting() { let l; try { l = await (await gh('/contents/requests?ref=main')).json(); } catch (e) { if (e.status === 404) return []; throw e; } return Promise.all(l.filter((f) => f.name.endsWith('.json')).map(async (f) => ({ ...(await file('main', f.path).then((b) => JSON.parse(b)).catch(() => ({}))), file: f.path }))); }
 // הקטע שמוצג בתוצאה הוא המקום שבו המילים קרובות זו לזו ביותר
 function plainText(html, groups) {
-  const t = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '), gap = '["\'׳״\u0591-\u05c7]*', found = [];
+  const t = bare(html).replace(/\s+/g, ' '), gap = '["\'׳״\u0591-\u05c7]*', found = [];
   groups.forEach((g, k) => { for (const w of g) for (const m of t.matchAll(new RegExp(`${[...w].join(gap)}(?![א-ת])`, 'g'))) found.push([m.index, k]); });
   found.sort((a, b) => a[0] - b[0]); const last = groups.map(() => -1); let best = null;
   for (const [i, k] of found) { last[k] = i; const have = last.filter((n) => n >= 0), from = Math.min(...have); if (!best || have.length > best[2] || (have.length === best[2] && i - from < best[1] - best[0])) best = [from, i, have.length]; }

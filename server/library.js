@@ -4,6 +4,7 @@ import { cache, file } from './github.js';
 const small = cache(60e6), shards = cache(90e6);
 export const packed = (ref, path) => small(`${ref}/${path}`, () => file(ref, path));
 const json = async (path) => JSON.parse(gunzipSync(await packed('texts', path)));
+export const bare = (h) => h.replace(/<[^>]+>/g, '').replace(/&(nbsp|thinsp|ensp|emsp);/g, ' ').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&(zwnj|zwj|lrm|rlm);/g, '').replace(/&amp;/g, '&');
 export const plain = (t) => String(t || '').normalize('NFC').replace(/<[^>]+>/g, ' ').replace(/[\u0591-\u05bd\u05bf-\u05c7"'׳״“”„’]/g, '').replace(/[\u05be,\-–]/g, ' ').replace(/\s+/g, ' ').trim();
 let ready;
 export function library() {
@@ -156,7 +157,7 @@ let verses;
 function bible() {
   return verses ||= (async () => {
     const d = await json('library.gz'), root = d.cats.find((c) => c[1] == null && plain(c[2]) === 'תנך'), cats = new Set(d.cats.filter((c) => root && c[1] === root[0] && /^(תורה|נביאים|כתובים)$/.test(plain(c[2]))).map((c) => c[0])), out = [];
-    for (const [id, cat] of d.books.filter((b) => cats.has(b[1]))) { const i = await info(id); for (let p = 0; p + 1 < i.starts.length; p++) (await json(`${dir(id)}/${p}.gz`)).forEach((h, k) => { if (/<h\d/i.test(h)) return; const words = h.replace(/<[^>]+>/g, '').replace(/\([^()]{1,6}\)|\{[פס]\}/g, ' ').replace(/[־׀|]/g, ' ').split(/\s+/).filter((w) => /[א-ת]/.test(w)); if (words.length) out.push([id, i.starts[p] + k, words.map((w) => w.replace(/[\u0591-\u05af\u05bd\u05bf\u05c0\u05c3-\u05c6:]/g, '')).join(' ')]); }); }
+    for (const [id, cat] of d.books.filter((b) => cats.has(b[1]))) { const i = await info(id); for (let p = 0; p + 1 < i.starts.length; p++) (await json(`${dir(id)}/${p}.gz`)).forEach((h, k) => { if (/<h\d/i.test(h)) return; const words = bare(h).replace(/\([^()]{1,6}\)|\{[פס]\}/g, ' ').replace(/[־׀|]/g, ' ').split(/\s+/).filter((w) => /[א-ת]/.test(w)); if (words.length) out.push([id, i.starts[p] + k, words.map((w) => w.replace(/[\u0591-\u05af\u05bd\u05bf\u05c0\u05c3-\u05c6:]/g, '')).join(' ')]); }); }
     return out;
   })().catch((e) => { verses = null; throw e; });
 }
