@@ -35,7 +35,7 @@ async function phrase(p, w, alone) {
 const place = (p, n) => { let a = 0, b = p.ids.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (p.base[m] <= n) a = m; else b = m - 1; } return a; };
 async function text(p, n) { const b = place(p, n), k = n - p.base[b], i = p.first[b] + Math.floor(k / p.block); return (await pagesKept(`${p.key}:${i}`, async () => inflateSync(await range(p.text, p.blocks[i], p.blocks[i + 1] - p.blocks[i])))).toString('utf8').split('\f')[k % p.block] || ''; }
 // בסריקות הסוגריים והפסיקים הפוכים
-const tidy = (t) => t.replace(/\s+/g, ' ').replace(/\)([^()]{1,60})\(/g, '($1)').replace(/ ([.,:;]+)(?=[^\s.,:;])/g, '$1 ');
+const tidy = (t) => t.replace(/\s+/g, ' ').replace(/\)([^()]{1,60})\(/g, '($1)').replace(/\]([^[\]]{1,80})\[/g, '[$1]').replace(/ ([.,:;]+)(?=[^\s.,:;])/g, '$1 ');
 let queue = Promise.resolve(); const answers = new Map();
 export function search(groups, o) { const run = queue.then(() => now(groups, o)); queue = run.catch(() => {}); return run; }
 async function now(groups, { from = 0, limit = 30, near = null, order = false, alone = false, not = [], books = null, key }) {
@@ -50,7 +50,7 @@ async function now(groups, { from = 0, limit = 30, near = null, order = false, a
       mine.sort((x, y) => y[0] - x[0] || x[1] - y[1]); const per = new Map(); let k = 0; for (const [x, n] of mine) { const b = place(p, n), c = per.get(b) || 0; if (c >= (books ? 400 : 4)) continue; per.set(b, c + 1); cand.push([p, n, x - c * 0.5 - k / 1e5]); if (++k >= 400) { cutOff = true; break; } }
     };
     for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(one));
-    cand.sort((x, y) => y[2] - x[2]); const end = Date.now() + 9000, good = []; let checked = 0; // הסדר הסופי נקבע לפי הטקסט: כמה קרובות המילים זו לזו
+    cand.sort((x, y) => y[2] - x[2]); const end = Date.now() + 6000, good = []; let checked = 0; // הסדר הסופי נקבע לפי הטקסט: כמה קרובות המילים זו לזו
     for (; checked < Math.min(cand.length, 420) && Date.now() < end; checked += 20) await Promise.all(cand.slice(checked, checked + 20).map(async ([p, n, x]) => {
       const t = await text(p, n), spot = tightest(t, groups, alone); if (!spot || (near != null && groups.length > 1 && !close(t, groups, { near, order, alone }))) return;
       good.push([p, n, (spot[3] <= 0 && spot[2] ? 4000 : spot[3] <= 3 ? 3000 : spot[3] <= 12 ? 2000 : spot[3] <= 40 ? 1000 : 0) + x]);

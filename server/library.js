@@ -15,11 +15,17 @@ export function library() {
   })().catch((e) => { ready = null; throw e; });
 }
 const dir = (id) => `t/${String(id % 100).padStart(2, '0')}/${id}`;
-const info = (id) => json(`${dir(id)}/i.gz`);
+const infos = new Map(); // כותרות של ספרים שנקראו לאחרונה
+const info = (id) => { let v = infos.get(id); if (!v) { v = json(`${dir(id)}/i.gz`); v.catch(() => infos.delete(id)); if (infos.size > 160) infos.delete(infos.keys().next().value); } else infos.delete(id); infos.set(id, v); return v; };
+const open = cache(16e6);
+// השורה נשלפת בלי לפענח את כל החלק
+function nth(d, k) {
+  let i = 1; for (;;) { while (d[i] !== 34) { if (i >= d.length) return ''; i++; } let j = i; for (;;) { j = d.indexOf(34, j + 1); let b = 0; while (d[j - 1 - b] === 92) b++; if (!(b & 1)) break; } if (!k--) return JSON.parse(d.toString('utf8', i, j + 1)); i = j + 1; }
+}
 export async function line(id, n) {
-  const i = await info(id); if (n < 0 || n >= i.starts.at(-1)) return '';
-  let p = 0; while (i.starts[p + 1] <= n) p++;
-  return (await json(`${dir(id)}/${p}.gz`))[n - i.starts[p]];
+  const { starts } = await info(id); if (n < 0 || n >= starts.at(-1)) return '';
+  let a = 0, b = starts.length - 2; while (a < b) { const m = (a + b + 1) >> 1; if (starts[m] <= n) a = m; else b = m - 1; } const path = `${dir(id)}/${a}.gz`;
+  return nth(await open(path, async () => gunzipSync(await packed('texts', path))), n - starts[a]);
 }
 const daf = (t) => t.replace(/^דף /, '');
 export async function where(book, n) {
@@ -90,21 +96,32 @@ async function lines(word, alone) {
   if (w.length === 2 && !alone) for (const c of PRE) found.push(...await pick(c + w, 1, 1));
   return found.filter(([x]) => !alone || !x).map(([x, , read]) => [read(), !x]);
 }
-export function both(sets) { // רק הקבוצה הקטנה נשמרת במפה, והאחרות מסננות אותה
-  sets = [...sets].sort((x, y) => x.size - y.size); let now = new Map();
-  for (const [l, exact] of sets[0].lists) for (const n of l) { const v = exact === true ? 2 : Number(exact) || 1; if (v > (now.get(n) || 0)) now.set(n, v); }
-  for (const s of sets.slice(1)) { const next = new Map(); for (const [l, exact] of s.lists) for (const n of l) { const t = now.get(n); if (t !== undefined) next.set(n, Math.max(next.get(n) || 0, t + (exact === true ? 2 : Number(exact) || 1))); } now = next; if (!now.size) break; }
-  return now;
+// מה משותף לכל הקבוצות, ובאיזה משקל. מערך קבוע מהיר בהרבה ממפה כשיש מאות אלפי שורות
+export function both(sets, size) {
+  if (!size) { size = 0; for (const s of sets) for (const [l] of s.lists) if (l.length) size = Math.max(size, l[l.length - 1] + 1); }
+  sets = [...sets].sort((x, y) => x.size - y.size); let now = null, seen = [];
+  for (const s of sets) {
+    const next = new Uint8Array(size), mine = [];
+    for (const [l, exact] of s.lists) { const v = exact === true ? 4 : (Number(exact) || 1) * 2; if (now) { for (let i = 0; i < l.length; i++) { const n = l[i], t = now[n]; if (t && t + v > next[n]) { if (!next[n]) mine.push(n); next[n] = t + v; } } } else for (let i = 0; i < l.length; i++) { const n = l[i]; if (v > next[n]) { if (!next[n]) mine.push(n); next[n] = v; } } }
+    now = next; seen = mine; if (!seen.length) break;
+  }
+  const out = new Map(); for (const n of seen) out.set(n, now[n] / 2); return out;
 }
 let queue = Promise.resolve();
 export function search(...a) { const run = queue.then(() => searchNow(...a)); queue = run.catch(() => {}); return run; }
 export const isWord = (token, w, alone) => token === w || (!alone && token.length - w.length <= 3 && token.endsWith(w) && (w.length > 2 || token.length - w.length === 1) && [...token.slice(0, token.length - w.length)].every((c) => 'ושהבלכמד'.includes(c)));
 // המקומות של כל קבוצה בטקסט: [מהמילה, עד המילה]. חלופה יכולה להיות ביטוי (בית דין), או ראשי תיבות שצריכים גרשיים (ב"ד)
 export const cut = (text) => bare(String(text)).normalize('NFC').replace(/[\u0591-\u05bd\u05bf-\u05c7]/g, '').replace(/[״“”„]|''|׳׳/g, '"').replace(/[’׳]/g, "'").replace(/[^א-ת"']+/g, ' ').split(' ').map((w) => [w.replace(/["']/g, ''), /[א-ת]("[א-ת]|')/.test(w)]).filter(([w]) => w);
+const parsed = new WeakMap();
+function shape(group) { let v = parsed.get(group); if (!v) { v = { one: new Set(), rest: [] }; for (const g of group) if (/[ "']/.test(g)) v.rest.push([g.replace(/["']/g, '').split(' '), /["']/.test(g)]); else v.one.add(g); parsed.set(group, v); } return v; }
 export function spots(tokens, group, alone) {
-  const out = [];
-  for (const g of group) { const words = g.replace(/["']/g, '').split(' '), short = /["']/.test(g); for (let i = 0; i + words.length <= tokens.length; i++) if (words.every((w, k) => isWord(tokens[i + k][0], w, alone || k > 0)) && (!short || tokens[i][1])) out.push([i, i + words.length - 1]); }
-  return out.sort((a, b) => a[0] - b[0]);
+  const out = [], { one, rest } = shape(group);
+  for (let i = 0; i < tokens.length; i++) {
+    const w = tokens[i][0]; let hit = one.size > 0 && one.has(w); if (!hit && !alone && one.size) for (let k = 1; k <= 3 && w.length - k > 1 && 'ושהבלכמד'.includes(w[k - 1]); k++) if ((w.length - k > 2 || k === 1) && one.has(w.slice(k))) { hit = true; break; }
+    if (hit) out.push([i, i]);
+    for (const [words, short] of rest) if (i + words.length <= tokens.length && (!short || tokens[i][1]) && words.every((x, k) => isWord(tokens[i + k][0], x, alone || k > 0))) out.push([i, i + words.length - 1]);
+  }
+  return out;
 }
 // האם המילים קרובות זו לזו בשורה: near הוא מספר המילים שמותר שיהיו ביניהן, או רשימה של מרחקים בין כל עמודה לבאה אחריה
 export function close(text, groups, { near, order, alone }) {
@@ -147,7 +164,7 @@ async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = 
   if (key && near == null && (verify || (sort === 'rank' && groups.length > 1)) && ranked.length) { // הביטוי עצמו קודם, אחריו מילים קרובות, ובסוף מילים מפוזרות
     let tier = orders.get(key);
     if (!tier) {
-      tier = new Map(); const end = Date.now() + 6000, first = ranked.slice(0, verify ? 480 : 240);
+      tier = new Map(); const end = Date.now() + 5000, first = ranked.slice(0, verify ? 384 : 192); for (let i = 0; i < first.length; i += 96) first.splice(i, 96, ...first.slice(i, i + 96).sort((a, b) => a[1] - b[1])); // שורות שכנות נקראות יחד
       for (let i = 0; i < first.length && Date.now() < end; i += 24) await Promise.all(first.slice(i, i + 24).map(async ([, n, b]) => { const t = tightest(await line(b.id, n - b.base), groups, alone); const gap = t ? t[3] : 99; tier.set(n, !t ? (verify ? -1 : 0) : gap <= 0 && t[2] ? 4 : gap <= 3 ? 3 : gap <= 12 ? 2 : 1); }));
       orders.set(key, tier); if (orders.size > 40) orders.delete(orders.keys().next().value);
     }

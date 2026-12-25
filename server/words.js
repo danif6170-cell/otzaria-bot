@@ -47,7 +47,8 @@ function rootBody(root, full = false) {
   return `${pre}(?:${stem.join('|')})${SUFFIX}`;
 }
 const weak = 'אהוינתמ';
-export async function roots(word) { // השורשים האפשריים, הסביר קודם
+const kept = new Map(), once = (f) => async (...a) => { const k = f.name + a.join('|'); if (kept.has(k)) return kept.get(k); const v = await f(...a); kept.set(k, v); if (kept.size > 400) kept.delete(kept.keys().next().value); return v; };
+export const roots = once(async function findRoots(word) { // השורשים האפשריים, הסביר קודם
   const d = await dictionary(), w = last(strip(word)), f = fold(w), found = new Map(), add = (r, n) => { if (/^[א-ת]{3}$/.test(r)) found.set(r, (found.get(r) || 0) + n); };
   if (f.length === 3) add(f, 6);
   const fits = (r) => new RegExp(`^(?:${rootBody(r)})$`).test(w);
@@ -57,10 +58,10 @@ export async function roots(word) { // השורשים האפשריים, הסבי
   const base = new Set(d.fam.map((x) => fold(x.slice(x.indexOf('\t') + 2).split(' ', 1)[0]))); const whole = f.length;
   for (const r of tri) if (base.has(r) && fits(r)) add(r, (r === fold(w).slice(0, 3) ? 1 : 0) + 4 - 0.4 * [...r].filter((c) => weak.includes(c)).length + (whole - r.length < 3 ? 1 : 0));
   return [...found].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([r]) => last(r));
-}
+});
 // שמות שאות מהשורש נעלמת בהם
 const NOUNS = { נתן: 'מתנה מתן', ישב: 'מושב תושב ישיבה', ידע: 'דעת מדע דעה', ילד: 'לידה מולד ולד תולדה', ירד: 'מורד', יצא: 'מוצא יציאה תוצאה', קנה: 'קנין קניה מקנה', נשא: 'משא נישואין', לקח: 'מקח', נפל: 'מפולת', ירש: 'ירושה', נגע: 'מגע', הלך: 'הליכה הלכה מהלך', נדר: 'נדר', גנב: 'גניבה', שבע: 'שבועה', שבת: 'שבת', שוב: 'תשובה', תקן: 'תקנה', זכה: 'זכות זכיה', ראה: 'ראיה', טען: 'טענה', הנה: 'הנאה', עשה: 'מעשה עשיה', נזק: 'היזק', בוא: 'ביאה', ברר: 'ברירה' };
-export async function forms(root, word, most = 60) {
+export const forms = once(async function findForms(root, word, most = 60) {
   const d = await dictionary(), r = fold(strip(root)), out = new Map(), w = last(strip(word || root)), nouns = (NOUNS[last(r)] || '').split(' '), three = r.length === 3; if (three) for (const [x, n] of scan(d, rootBody(r, true))) out.set(x, n);
   // צורות שאות מהשורש נופלת בהן מתקבלות רק אם המילון מכיר אותן, ואינן מילה אחרת בפני עצמה
   const fits = three && new RegExp(`^(?:${rootBody(r)})$`), split = d.fam.map((x) => x.slice(x.indexOf('\t') + 2)), bases = new Set(split.map((x) => x.split(' ', 1)[0])), firm = r.slice(0, r[2] === 'ה' ? 2 : 3);
@@ -69,7 +70,7 @@ export async function forms(root, word, most = 60) {
     for (const f of list) { if (out.has(f) || (three && (!fits.test(f) || (f !== w && !nouns.includes(f) && bases.has(f) && !fold(f).startsWith(firm)) || (base === r && r[0] === 'י' && !/^[יאתנומ]/.test(f.replace(/^[ושהבלכמד](?=...)/, '')) && !/^[הנמ]ו/.test(f) && f !== w && !['בת', 'דת', 'לת'].includes(f.slice(1))) || (r[2] === 'ה' && /א./.test(f.slice(2)))))) continue; const n = lookup(d, f); if (n) out.set(f, n); }
   }
   if (w && !out.has(w)) out.set(w, lookup(d, w)); return lean([...out].filter(([x]) => x === w || x.length > 2).sort((x, y) => y[1] - x[1]), most);
-}
+});
 export async function synonyms(word) { // הרשימה התורנית קודם, ואחריה התרגומים שבמילונים
   const d = await dictionary(), w = last(strip(word)), out = new Map(); for (const x of d.near.get(w) || []) out.set(x, 1e9); for (const x of d.aramaic.get(w) || []) if (!out.has(x)) out.set(x, lookup(d, x));
   if (!out.size && w.length > 3 && PRE.includes(w[0])) return synonyms(w.slice(1)); return [...out].filter(([x]) => x !== w && lookup(d, x)).sort((a, b) => b[1] - a[1]).slice(0, 24).map(([x]) => [x, lookup(d, x)]);
