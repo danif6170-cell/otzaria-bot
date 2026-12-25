@@ -103,7 +103,7 @@ export function setup({ S, $, el, icon, keep, toast, open, pdf, byId, under, scr
   function along(info, want) { let best = -1, len = 0; const path = []; info.toc.forEach(([l, t], i) => { if (l > 0) { path.length = l - 1; path[l - 1] = bare(t); const have = path.filter(Boolean); let k = 0; while (k < want.length && have[k] === want[k]) k++; if (k > len && k === have.length) { len = k; best = i; } } }); return best; }
   async function openAlong(b) { const want = pathAt(S.view.info, S.view.at); try { const info = await gz(`t/${b.n}/i.gz`), i = along(info, want); open(b, i < 0 ? 0 : info.toc[i][2]); } catch (e) { toast(e.message); } }
   async function showSide(b) {
-    side = { book: b, key: null }; $('side').hidden = false; $('sideTitle').textContent = b.title; if (tab === 'comments') nav();
+    side = { book: b, key: null }; $('side').hidden = false; $('sideTitle').textContent = b.title; if (tab === 'comments') nav(); if ($('stage').clientWidth < 900 && !$('reader').classList.contains('nonav')) { $('reader').classList.add('nonav'); toast('חלונית הניווט נסגרה כדי לפנות מקום. F9 או הכפתור שליד שם הספר פותחים אותה'); }
     try { side.info = await gz(`t/${b.n}/i.gz`); if (side?.book === b) await fillSide(); } catch (e) { $('sideBody').textContent = e.message; }
   }
   async function fillSide() {
