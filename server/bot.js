@@ -15,7 +15,7 @@ export async function ask(question, history, { guest, pay }, onStep, signal) {
   const allow = (b) => !(guest && b.lock), hit = async ({ book, index }) => ({ id: book.id, bookId: book.id, bookUid: `id:${book.id}`, type: 'text', source: 'library', title: book.title, index, text: '', reference: await where(book, index) });
   const call = (method, p) => {
     if (method === 'network.fetchStream') return (async function* () {
-      const r = await fetch(GEMINI ? p.url.replace('https://generativelanguage.googleapis.com', GEMINI) : p.url, { method: p.method, headers: p.headers, body: p.body, signal: AbortSignal.timeout(120000) });
+      const r = await fetch(GEMINI ? p.url.replace('https://generativelanguage.googleapis.com', GEMINI) : p.url, { method: p.method, headers: p.headers, body: p.body, signal: AbortSignal.timeout(p.timeoutMs || 60000) });
       yield { type: 'response', status: r.status }; yield { type: 'data', body: await r.text() };
     })();
     if (method === 'search.query') return (async function* () {

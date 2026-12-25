@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
 <title>הספרים שלי</title>
@@ -20,17 +21,24 @@
   <p id="loginStatus" role="status"></p>
 </div>
 <div id="app" hidden>
+  <div id="tabs" role="tablist" aria-label="ספרים פתוחים"></div>
   <header id="strip">
-    <button id="homeBtn" class="icon" title="מסך הבית" aria-label="מסך הבית"><svg><use href="icons.svg#home"/></svg></button>
+    <button id="homeBtn" class="icon" title="מסך הבית" aria-label="מסך הבית"><svg aria-hidden="true"><use href="icons.svg#home"/></svg></button>
     <nav id="shortcuts" aria-label="קטגוריות"></nav>
-    <button id="listBtn" class="icon" title="הצג או הסתר את רשימת הספרים" aria-label="רשימת הספרים"><svg><use href="icons.svg#list"/></svg></button>
-    <button id="askBtn">שאל את הספרים</button>
-    <button id="asksBtn">בקשות<b id="badge" hidden></b></button>
-    <button id="addBtn">הוסף ספר מהמחשב</button>
-    <button id="logout">יציאה</button>
+    <button id="listBtn" class="icon" title="הצג או הסתר את רשימת הספרים" aria-label="רשימת הספרים"><svg aria-hidden="true"><use href="icons.svg#list"/></svg></button>
   </header>
+  <nav id="rail" aria-label="מסכים">
+    <button id="libBtn"><span><svg aria-hidden="true"><use href="icons.svg#library"/></svg></span>ספרייה</button>
+    <button id="readBtn"><span><svg aria-hidden="true"><use href="icons.svg#read"/></svg></span>עיון</button>
+    <button id="findBtn"><span><svg aria-hidden="true"><use href="icons.svg#search"/></svg></span>חיפוש</button>
+    <button id="askBtn"><span><svg aria-hidden="true"><use href="icons.svg#spark"/></svg></span>שאל</button>
+    <button id="asksBtn"><span><svg aria-hidden="true"><use href="icons.svg#inbox"/></svg><b id="badge" hidden></b></span>בקשות</button>
+    <button id="addBtn"><span><svg aria-hidden="true"><use href="icons.svg#add"/></svg></span>הוספה</button>
+    <button id="logout"><span><svg aria-hidden="true"><use href="icons.svg#exit"/></svg></span><i id="logoutText">יציאה</i></button>
+  </nav>
   <aside id="panel">
-    <input id="search" type="search" placeholder="שם ספר או מחבר" aria-label="שם ספר או מחבר" autocomplete="off">
+    <form id="quick"><svg aria-hidden="true"><use href="icons.svg#spark"/></svg><input id="quickAsk" placeholder="שאל את הספרים..." aria-label="שאל את הספרים" maxlength="1500" autocomplete="off"><button class="icon" title="שלח" aria-label="שלח"><svg aria-hidden="true"><use href="icons.svg#send"/></svg></button></form>
+    <label id="searchBox"><svg aria-hidden="true"><use href="icons.svg#search"/></svg><input id="search" type="search" placeholder="שם ספר או מחבר" aria-label="שם ספר או מחבר" autocomplete="off"></label>
     <div id="sources" role="group" aria-label="מה להציג">
       <label><input type="checkbox" value="mine" checked>הספרים שלי</label>
       <label><input type="checkbox" value="text" checked>אוצריא</label>

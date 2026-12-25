@@ -8,6 +8,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { cache, file, gh, put, remove } from './github.js';
 import { library, packed, plain, search, where, line } from './library.js';
 import * as bot from './bot.js';
+import * as hebrew from './hebrew.js';
 
 const PASSWORD = (process.env.ADMIN_PASSWORD || '').trim(), DAY = 864e5;
 if (PASSWORD.length < 10 || !process.env.BOOKS_KEY) { console.error('חסרים משתנים: ADMIN_PASSWORD (לפחות 10 תווים) ו-BOOKS_KEY'); process.exit(1); }
@@ -166,6 +167,11 @@ async function read(u, path, req, res) {
   }
   if (path === 'hebrewbooks.gz') return out(await packed('catalog', 'hebrewbooks.gz'), 3600);
   if ((m = /^t\/(\d+)\/(i|\d+)\.gz$/.exec(path))) { const b = (await library()).byId.get(Number(m[1])); if (!b || (guest && b.lock)) throw new Refuse(404, 'הספר לא נמצא'); return out(await packed('texts', `t/${String(b.id % 100).padStart(2, '0')}/${b.id}/${m[2]}.gz`), 86400); }
+  if ((m = /^hb\/(\d{1,7})\/(info|\d{1,5})$/.exec(path))) {
+    if (!await catalog(`hb-${m[1]}`)) throw new Refuse(404, 'הספר לא נמצא');
+    try { return m[2] === 'info' ? await send(res, req, Buffer.from(JSON.stringify({ size: await hebrew.size(m[1]), part: hebrew.PART })), 'application/json; charset=utf-8', 3600) : await out(await hebrew.part(m[1], Number(m[2])), 30 * 86400); }
+    catch (e) { if (e instanceof Refuse) throw e; console.error('hb', m[1], e.message); throw new Refuse(e.status === 404 ? 404 : 502, e.status === 404 ? 'הספר הזה אינו זמין לקריאה כאן' : 'היברובוקס לא ענה. נסה שוב בעוד רגע'); }
+  }
   if ((m = /^book\/([a-z]+-[0-9a-z]+)\/(\d+)$/.exec(path))) { if (guest && !state.open.includes(m[1])) throw new Refuse(403, 'הספר אינו פתוח לאורחים'); return out(await parts(`${m[1]}/${m[2]}/${(await lists()).web.find((w) => w.id === m[1])?.size}`, () => file(`web-${m[1]}`, `p/${m[2]}`)), 3600); }
   throw new Refuse(404, 'לא נמצא');
 }

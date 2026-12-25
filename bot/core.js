@@ -189,14 +189,21 @@
     const resting = new Map(); // מודל שהמכסה שלו נגמרה, ועד מתי לא לנסות אותו
 
     async function generate(cfg, system, contents, schema, signal, job) {
-      if (cfg.model !== AUTO) return generateWith(cfg.model || DEFAULT_MODEL, cfg, system, contents, schema, signal);
+      if (cfg.model !== AUTO) return generateWith(cfg.model || DEFAULT_MODEL, cfg, system, contents, schema, signal, job);
       const order = freeOrder(cfg.models, job);
-      let last = null;
-      for (const model of order.filter((m) => !(resting.get(m) > Date.now()))) {
-        try { return await generateWith(model, cfg, system, contents, schema, signal); } catch (e) {
+      let last = null, slow = 0;
+      const queue = order.filter((m) => !(resting.get(m) > Date.now()));
+      while (queue.length) {
+        const model = queue.shift();
+        try { return await generateWith(model, cfg, system, contents, schema, signal, job); } catch (e) {
           if (['aborted', 'key', 'network', 'permission', 'blocked'].includes(e.code)) throw e;
           if (e.code === 'quota') resting.set(model, Date.now() + (e.daily ? 3600000 : 60000));
           if (e.code === 'model') resting.set(model, Date.now() + 86400000);
+          if (e.code === 'timeout') { // מודל תקוע: עוברים למודל הקל והמהיר, ולא ממתינים לכל הרשימה
+            resting.set(model, Date.now() + 600000);
+            if (++slow >= 3) throw e;
+            queue.sort((a, b) => (rankModel(b) === 2) - (rankModel(a) === 2));
+          }
           last = e;
         }
       }
@@ -204,17 +211,19 @@
       throw new BotError('המכסה החינמית של כל המודלים נגמרה כרגע. נסה שוב בעוד דקה. אם זה חוזר, המכסה היומית תתחדש מחר בבוקר.', 'quota');
     }
 
-    async function generateWith(model, cfg, system, contents, schema, signal) {
-      const options = {
-        method: 'POST',
+    async function generateWith(model, cfg, system, contents, schema, signal, job) {
+      const request = (thinking) => ({
+        method: 'POST', timeoutMs: job === 'plan' ? 40000 : 75000,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents,
-          generationConfig: { responseMimeType: 'application/json', responseSchema: schema },
+          generationConfig: Object.assign({ responseMimeType: 'application/json', responseSchema: schema }, thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
         }),
-      };
+      });
+      let options = request(/^gemini-[3-9]/.test(model) ? (job === 'plan' ? 'low' : 'medium') : '');
       const url = API + '/' + encodeURIComponent(model) + ':generateContent';
       let res = await http(url, cfg.key, options, signal);
+      if (res.status === 400 && /thinking/i.test(res.body)) { options = request(''); res = await http(url, cfg.key, options, signal); }
       if (res.status >= 500) { await sleep(1500); res = await http(url, cfg.key, options, signal); }
       if (res.status !== 200) throw httpError(res.status, res.body);
       let text = '';

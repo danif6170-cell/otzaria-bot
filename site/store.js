@@ -29,12 +29,14 @@ export async function upload(file, info, progress) {
   for (let n = 0; n * part < file.size; n++) { progress(n * part / file.size); await call('part', { body: file.slice(n * part, (n + 1) * part), query: { upload: start.upload, n } }); }
   return call('finish', { body: { upload: start.upload } });
 }
+// ספר מהיברובוקס נפתח ישר, בלי שייכנס למאגר
+export const hebrewBook = async (n) => ({ ...(await call(`file/hb/${n}/info`)), dir: `hb/${n}` });
 // ספר סרוק נקרא בחלקים קטנים, ורק החלקים של הדפים שמוצגים יורדים
 export function bookParts(web) {
   const size = Number(web.size), part = Number(web.part), kept = new Map();
   const get = (i) => {
     let p = kept.get(i);
-    if (p) kept.delete(i); else { p = call(`file/book/${web.id}/${i}`, { raw: true }).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)); p.catch(() => kept.delete(i)); }
+    if (p) kept.delete(i); else { p = call(`file/${web.dir || `book/${web.id}`}/${i}`, { raw: true }).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)); p.catch(() => kept.delete(i)); }
     kept.set(i, p); if (kept.size > 40) kept.delete(kept.keys().next().value); return p;
   };
   return { size, count: Math.ceil(size / part), get, async range(from, to) {
