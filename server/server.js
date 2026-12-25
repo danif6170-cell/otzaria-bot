@@ -289,3 +289,5 @@ http.createServer(async (req, res) => {
     const status = e instanceof Refuse ? e.status : 502; res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: e instanceof Refuse || e.status ? e.message : 'תקלה בשרת. נסה שוב' }));
   }
 }).listen(process.env.PORT || 10000, () => console.log('אתר הספרים פועל'));
+// המילונים נטענים ברקע מיד כשהשרת מתעורר, כדי שהחיפוש הראשון לא יחכה להם
+setTimeout(async () => { for (const f of [library, dict.dictionary, scans.status]) await f().catch((e) => console.error('warm', e.message)); }, 1500);
