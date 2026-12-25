@@ -9,8 +9,8 @@ export const plain = (t) => String(t || '').normalize('NFC').replace(/<[^>]+>/g,
 let ready;
 export function library() {
   return ready ||= (async () => {
-    const d = await json('library.gz'); let base = 0; const cats = new Map(d.cats.map((c) => [c[0], c])), top = (c) => { let x = cats.get(c); while (x && cats.get(x[1])) x = cats.get(x[1]); return x ? x[2] : ''; }; const books = [], byId = new Map(), byTitle = new Map();
-    for (const [id, cat, title, author, lines, lock] of d.books) { const b = { id, cat, title, author, lines, lock, base, at: books.length, basic: !/ על | \(/.test(title) && !/^(חידושי|פירוש|ביאור|אוצר|קובץ|מפתח)/.test(title) && /^(תלמוד|תנך|משנה|תוספתא|הלכה|מדרש)/.test(plain(top(cat))) ? 9 : /^(רש"י|תוספות|רשב"ם) על /.test(title) ? 7 : 0 }; base += lines; books.push(b); byId.set(id, b); const k = plain(title); if (!byTitle.has(k)) byTitle.set(k, b); }
+    const d = await json('library.gz'); let base = 0; const cats = new Map(d.cats.map((c) => [c[0], c])), top = (c) => { let x = cats.get(c); while (x && cats.get(x[1])) x = cats.get(x[1]); return x ? x[2] : ''; }; const side = (c) => { for (let x = cats.get(c); x; x = cats.get(x[1])) if (/ראשונים|אחרונים|מפרשים|מחברי|מערכות|עזר$|מראי/.test(plain(x[2]))) return true; return false; }; const books = [], byId = new Map(), byTitle = new Map();
+    for (const [id, cat, title, author, lines, lock] of d.books) { const b = { id, cat, title, author, lines, lock, base, at: books.length, basic: !/ על | \(/.test(title) && !/^(חידושי|פירוש|ביאור|אוצר|קובץ|מפתח)/.test(title) && /^(תלמוד|תנך|משנה|תוספתא|הלכה|מדרש)/.test(plain(top(cat))) ? (side(cat) ? 4 : 9) : /^(רש"י|תוספות|רשב"ם) על /.test(title) ? 7 : 0 }; base += lines; books.push(b); byId.set(id, b); const k = plain(title); if (!byTitle.has(k)) byTitle.set(k, b); }
     return { books, byId, byTitle, total: base, cats: d.cats.map((c) => [c[0], c[1]]) };
   })().catch((e) => { ready = null; throw e; });
 }
