@@ -70,15 +70,23 @@ export function spellings(word) {
   for (let i = 1; i < w.length; i++) for (const c of 'וי') if (w[i] !== c && w[i - 1] !== c && !/[וי]/.test(w[i]) && !/[וי]/.test(w[i - 1])) out.add(w.slice(0, i) + c + w.slice(i));
   return [...out].filter((x) => x.length > 1).slice(0, 14);
 }
+// האינדקס משמיט מילים נפוצות מאוד (null). סימן ההיכר: צורות רבות עם אותיות שימוש, והמילה עצמה איננה
 async function lines(word, alone) {
   const w = letters(word); if (w.length < 2) return null;
-  const d = await shard(w), found = []; let i = 0; const num = () => { let v = 0, s = 0, b; do { b = d[i++]; v += (b & 127) * 2 ** s; s += 7; } while (b & 128); return v; };
-  while (i < d.length) {
-    const len = d[i++], name = d.latin1Slice(i, i + len); i += len; const n = num(), size = num(), to = i + size, extra = len - w.length;
-    if (extra >= 0 && extra <= (alone ? 0 : 3) && (w.length > 2 || extra <= 1) && name.endsWith(w) && [...name.slice(0, extra)].every((c) => PRE.includes(c))) { const l = new Uint32Array(n); let v = 0; for (let k = 0; k < n; k++) { v += num(); l[k] = v; } found.push([l, extra === 0]); }
-    i = to;
-  }
-  return found;
+  const pick = async (end, extraMin, extraMax) => { // כל הצורות שמסתיימות ב־end ולפניהן אותיות שימוש
+    const d = await shard(end), out = []; let i = 0; const num = () => { let v = 0, s = 0, b; do { b = d[i++]; v += (b & 127) * 2 ** s; s += 7; } while (b & 128); return v; };
+    while (i < d.length) {
+      const len = d[i++], name = d.latin1Slice(i, i + len); i += len; const n = num(), size = num(), to = i + size, extra = len - w.length;
+      if (extra >= extraMin && extra <= extraMax && name.endsWith(end) && [...name.slice(0, extra)].every((c) => PRE.includes(c))) out.push([extra, n, () => { const l = new Uint32Array(n); let v = 0, i = to - size; const num = () => { let v = 0, s = 0, b; do { b = d[i++]; v += (b & 127) * 2 ** s; s += 7; } while (b & 128); return v; }; for (let k = 0; k < n; k++) { v += num(); l[k] = v; } return l; }]);
+      i = to;
+    }
+    return out;
+  };
+  const found = await pick(w, 0, w.length > 2 ? 3 : 0), bare = found.some(([x]) => !x);
+  if (!bare && (w.length === 2 || found.reduce((n, [, c]) => n + c, 0) > 5000)) return null;
+  // במילה של שתי אותיות הצורות עם אות שימוש נמצאות בקבצים אחרים, לפי שלוש האותיות האחרונות
+  if (w.length === 2 && !alone) for (const c of PRE) found.push(...await pick(c + w, 1, 1));
+  return found.filter(([x]) => !alone || !x).map(([x, , read]) => [read(), !x]);
 }
 function both(sets) { // רק הקבוצה הקטנה נשמרת במפה, והאחרות מסננות אותה
   sets = [...sets].sort((x, y) => x.size - y.size); let now = new Map();
@@ -104,28 +112,30 @@ export function tightest(text, groups, alone) {
 }
 const orders = new Map();
 async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = () => true, not = [], alone = false, near = null, order = false, sort = 'rank', key = '', per: most = 6, count: counts = false } = {}) {
-  const { books } = await library(), sets = [], used = [];
+  const { books } = await library(), sets = [], common = [];
   for (const g of groups) {
-    const lists = [];
-    for (const w of g) lists.push(...(await lines(w, alone) || []));
-    if (lists.length || g.some((w) => letters(w).length > 2)) { sets.push({ lists, size: lists.reduce((n, [l]) => n + l.length, 0) }); used.push(g); } // מילה נפוצה מאוד אינה באינדקס
+    const lists = []; let all = true;
+    for (const w of g) { const l = await lines(w, alone); if (l) lists.push(...l); else if (letters(w).length > 1) all = false; }
+    if (!all) { common.push(g[0]); continue; } // מילה נפוצה מאוד אינה מסננת כאן, והיא נבדקת בטקסט עצמו
+    if (lists.length || g.some((w) => letters(w).length > 2)) sets.push({ lists, size: lists.reduce((n, [l]) => n + l.length, 0) });
   }
-  if (!sets.length) return { total: 0, hits: [], books: [] };
+  if (!sets.length) return { total: 0, hits: [], books: [], common };
   let count = new Map();
   if (!loose || sets.length < 2) { if (sets.every((s) => s.size)) count = both(sets); }
   else for (let i = 0; i < sets.length; i++) { const some = sets.filter((_, k) => k !== i); if (some.every((s) => s.size)) for (const [n, t] of both(some)) count.set(n, Math.max(count.get(n) || 0, t)); }
   for (const w of not) for (const [l] of await lines(w, alone) || []) for (const n of l) count.delete(n);
   const find = (n) => { let a = 0, b = books.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (books[m].base <= n) a = m; else b = m - 1; } return books[a]; };
   // ספר שסודר קודם בספרייה הוא בדרך כלל יסודי יותר
-  const ranked = [], perBook = new Map(); for (const [n, x] of count) { const b = find(n); if (allow(b)) { ranked.push([x * 10 + b.basic - b.at / books.length * 6, n, b]); perBook.set(b.id, (perBook.get(b.id) || 0) + 1); } }
+  let ranked = []; const perBook = new Map(); for (const [n, x] of count) { const b = find(n); if (allow(b)) { ranked.push([x * 10 + b.basic - b.at / books.length * 6, n, b]); perBook.set(b.id, (perBook.get(b.id) || 0) + 1); } }
   ranked.sort(sort === 'order' ? (a, b) => a[1] - b[1] : (a, b) => b[0] - a[0] || a[1] - b[1]);
   if (key && sort === 'rank' && near == null && groups.length > 1 && ranked.length > 1) { // הביטוי עצמו קודם, אחריו מילים קרובות, ובסוף מילים מפוזרות
     let tier = orders.get(key);
     if (!tier) {
-      tier = new Map(); const end = Date.now() + 6000, first = ranked.slice(0, 240);
-      for (let i = 0; i < first.length && Date.now() < end; i += 24) await Promise.all(first.slice(i, i + 24).map(async ([, n, b]) => { const t = tightest(await line(b.id, n - b.base), groups, alone); const gap = t ? t[1] - t[0] + 1 - groups.length : 99; tier.set(n, !t ? 0 : gap <= 0 && t[2] ? 4 : gap <= 3 ? 3 : gap <= 12 ? 2 : 1); }));
+      tier = new Map(); const end = Date.now() + 6000, first = ranked.slice(0, common.length ? 480 : 240);
+      for (let i = 0; i < first.length && Date.now() < end; i += 24) await Promise.all(first.slice(i, i + 24).map(async ([, n, b]) => { const t = tightest(await line(b.id, n - b.base), groups, alone); const gap = t ? t[1] - t[0] + 1 - groups.length : 99; tier.set(n, !t ? (common.length ? -1 : 0) : gap <= 0 && t[2] ? 4 : gap <= 3 ? 3 : gap <= 12 ? 2 : 1); }));
       orders.set(key, tier); if (orders.size > 40) orders.delete(orders.keys().next().value);
     }
+    ranked = ranked.filter(([, n, b]) => tier.get(n) !== -1 || (perBook.set(b.id, perBook.get(b.id) - 1), false));
     ranked.sort((a, b) => (tier.get(b[1]) || 0) - (tier.get(a[1]) || 0) || b[0] - a[0] || a[1] - b[1]);
   }
   const per = new Map(), hits = [], want = from + limit, take = ([, n, book]) => { const k = per.get(book.id) || 0; if (k >= most) return; per.set(book.id, k + 1); hits.push({ book, index: n - book.base }); };
@@ -137,7 +147,7 @@ async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = 
     }
     checked = Math.min(checked, ranked.length);
   }
-  return { total: ranked.length, checked, more: hits.length > want, hits: hits.slice(from, want), books: counts ? [...perBook].sort((a, b) => b[1] - a[1]).slice(0, 300).map(([id, n]) => [id, n]) : [] };
+  return { total: ranked.length, checked, common, more: hits.length > want, hits: hits.slice(from, want), books: counts ? [...perBook].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 300).map(([id, n]) => [id, n]) : [] };
 }
 // ---------- גימטריה בתנ"ך ----------
 const VALUE = { א: 1, ב: 2, ג: 3, ד: 4, ה: 5, ו: 6, ז: 7, ח: 8, ט: 9, י: 10, כ: 20, ך: 20, ל: 30, מ: 40, ם: 40, נ: 50, ן: 50, ס: 60, ע: 70, פ: 80, ף: 80, צ: 90, ץ: 90, ק: 100, ר: 200, ש: 300, ת: 400 };
