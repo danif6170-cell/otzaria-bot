@@ -13,10 +13,13 @@ export const free = () => !!FREE_KEY, paid = () => !!PAID_KEY;
 const known = new Map();
 export async function ask(question, history, { guest, pay }, onStep, signal) {
   const allow = (b) => !(guest && b.lock), hit = async ({ book, index }) => ({ id: book.id, bookId: book.id, bookUid: `id:${book.id}`, type: 'text', source: 'library', title: book.title, index, text: '', reference: await where(book, index) });
+  const tries = [];
   const call = (method, p) => {
     if (method === 'network.fetchStream') return (async function* () {
-      const r = await fetch(GEMINI ? p.url.replace('https://generativelanguage.googleapis.com', GEMINI) : p.url, { method: p.method, headers: p.headers, body: p.body, signal: AbortSignal.timeout(p.timeoutMs || 60000) });
-      yield { type: 'response', status: r.status }; yield { type: 'data', body: await r.text() };
+      const at = Date.now(), model = /models\/([^:?]+):/.exec(p.url)?.[1], done = (note) => { if (model) tries.push([model, note, Math.round((Date.now() - at) / 1000)]); };
+      let r, body; try { r = await fetch(GEMINI ? p.url.replace('https://generativelanguage.googleapis.com', GEMINI) : p.url, { method: p.method, headers: p.headers, body: p.body, signal: AbortSignal.timeout(p.timeoutMs || 60000) }); body = await r.text(); } catch (e) { done(/timeout/i.test(e.message) ? 'לא סיים בזמן' : 'אין חיבור'); throw e; }
+      done(r.status === 200 ? 'ענה' : r.status === 429 ? 'נגמרה המכסה' : r.status >= 500 ? 'עמוס' : `שגיאה ${r.status}`);
+      yield { type: 'response', status: r.status }; yield { type: 'data', body };
     })();
     if (method === 'search.query') return (async function* () {
       const words = p.query.split(' '), groups = words.map((w, i) => [w, ...((p.alternativeWords || {})[i] || [])]);
@@ -32,5 +35,5 @@ export async function ask(question, history, { guest, pay }, onStep, signal) {
   const bot = window.OtzariaBot.createBot(call);
   const key = pay ? PAID_KEY : FREE_KEY; let k = known.get(key);
   if (!k || Date.now() - k.at > 864e5) known.set(key, k = { models: await bot.listModels(key), at: Date.now() });
-  return bot.ask({ key, model: 'auto', models: k.models, style: '', depth: 0 }, question, history, { onStep, signal, reply: history.length > 0 });
+  return { tries, ...await bot.ask({ key, model: 'auto', models: k.models, style: '', depth: 0 }, question, history, { onStep, signal, reply: history.length > 0 }) };
 }

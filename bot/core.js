@@ -220,7 +220,7 @@
           generationConfig: Object.assign({ responseMimeType: 'application/json', responseSchema: schema }, thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
         }),
       });
-      let options = request(/^gemini-[3-9]/.test(model) ? (job === 'plan' ? 'low' : 'medium') : '');
+      let options = request(/^gemini-[3-9]/.test(model) ? 'low' : '');
       const url = API + '/' + encodeURIComponent(model) + ':generateContent';
       let res = await http(url, cfg.key, options, signal);
       if (res.status === 400 && /thinking/i.test(res.body)) { options = request(''); res = await http(url, cfg.key, options, signal); }

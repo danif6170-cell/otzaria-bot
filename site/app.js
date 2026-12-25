@@ -81,7 +81,8 @@ function renderTurn(t) {
   const src = (i) => el('button', { className: 'src', textContent: i, title: t.sources[i - 1]?.title, onclick: () => { const s = t.sources[i - 1]; const b = s && byId(`t-${s.id}`); if (b) open(b, s.index); } });
   for (const p of t.paragraphs) { if (p.text) n.append(el('p', {}, p.text, ...p.sources.map(src))); for (const q of p.quotes) n.append(el('blockquote', {}, q.text, src(q.source))); }
   if (!t.paragraphs.length) n.append(el('p', { textContent: 'לא נמצאה תשובה במקורות.' })); if (t.missing?.length) n.append(el('p', { textContent: `לא נמצא: ${t.missing.join(', ')}` }));
-  t.sources.forEach((s, i) => n.append(el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), src(i + 1)))); return n;
+  t.sources.forEach((s, i) => n.append(el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), src(i + 1))));
+  if (t.tries?.length) n.append(el('details', {}, el('summary', { className: 'soft', textContent: 'מה נעשה בדרך' }), ...t.tries.map(([m, w, s]) => el('div', { className: 'soft', textContent: `${w}, ${s} שניות: ${m}` })))); return n;
 }
 async function sendAsk(question, approved, paid) {
   if (busy) return; busy = true; const turn = { question: approved?.text || question, note: 'מתחיל…' }, history = S.talk.filter((t) => !t.note).slice(-4).map(({ question, paragraphs, sources, near }) => ({ question, paragraphs, sources, near })); S.talk.push(turn); showTalk();
