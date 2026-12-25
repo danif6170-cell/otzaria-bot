@@ -13,3 +13,4 @@ services:
       - { key: ADMIN_PASSWORD, sync: false }
       - { key: BOOKS_KEY, sync: false }
       - { key: GEMINI_KEY, sync: false }
+      - { key: GEMINI_KEY_ADMIN, sync: false }

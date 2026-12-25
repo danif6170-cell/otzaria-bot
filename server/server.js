@@ -62,7 +62,7 @@ async function body(req, max) { const l = []; let n = 0; for await (const c of r
 
 const uploads = new Map();
 const api = {
-  async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: bot.enabled(), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
+  async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: bot.enabled(u?.r !== 'admin'), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
   async 'POST login'(u, q, { req, res }) {
     if (!limit(`in:${ip(req)}`, 6, 9e5) || !limit('in', 300, DAY)) throw new Refuse(429, 'יותר מדי ניסיונות. נסה שוב בעוד רבע שעה');
     if (!equal(String(q.password || '').trim(), PASSWORD)) throw new Refuse(403, 'הסיסמה שגויה');
@@ -107,7 +107,7 @@ const api = {
   async 'POST dismiss'(u, q) { admin(u); if (!/^requests\/[\w-]+\.json$/.test(q.file)) throw new Refuse(400, 'בקשה לא תקינה'); await remove('main', q.file); return {}; },
   // שאלה אחת לגמיני. לאורח: רק השאלה שאושרה, או רשות שניתנה לו לכמה שאלות
   async 'POST ask'(u, q, { res, req }) {
-    if (!bot.enabled()) throw new Refuse(503, 'גמיני אינו מחובר לאתר');
+    if (!bot.enabled(u.r !== 'admin')) throw new Refuse(503, 'גמיני אינו מחובר לאתר');
     let question = clean(q.question, 1500), history = [], undo = () => {};
     if (u.r === 'guest') {
       const a = q.ask && state.asks.find((x) => x.id === q.ask && x.guest === u.id && x.kind === 'gemini' && x.status === 'ok'), g = granted(u.id, 'gemini');
