@@ -6,12 +6,12 @@ const kept = cache(45e6), pagesKept = cache(12e6); let parts = null, at = 0, loa
 async function load() { // חלק שהטבלה שלו כבר עלתה מוכן לחיפוש
   const all = await assets('hb-text'), old = new Map((parts || []).map((p) => [p.key, p])), out = [];
   for (const [name, t] of all) {
-    const n = /^(\d+)-table\.gz$/.exec(name)?.[1], text = all.get(`${n}-text.bin`), index = all.get(`${n}-index.bin`); if (!n || !text || !index) continue;
+    const n = /^(\d+)-table\.gz$/.exec(name)?.[1], text = all.get(`${n}-text.bin`), index = all.get(`${n}-index.bin`), more = all.get(`${n}-more.bin`); if (!n || !text || !index) continue;
     const key = `${t.id}/${text.id}/${index.id}`; if (old.has(key)) { out.push(old.get(key)); continue; }
     const d = gunzipSync(await range(t.id, 0, t.size)), size = d.readUInt32LE(0), h = JSON.parse(d.subarray(4, 4 + size)), sum = (from, count) => { const o = new Float64Array(count + 1); for (let i = 0; i < count; i++) o[i + 1] = o[i] + d.readUInt32LE(from + i * 4); return o; };
-    const shards = sum(4 + size, h.shards), blocks = sum(4 + size + h.shards * 4, h.blocks); if (shards.at(-1) !== index.size || blocks.at(-1) !== text.size) continue; // החלק מוחלף כרגע
+    const shards = sum(4 + size, h.shards), blocks = sum(4 + size + h.shards * 4, h.blocks); if (shards.at(-1) !== index.size || blocks.at(-1) !== text.size + (h.split ? more?.size : 0)) continue; // החלק מוחלף כרגע
     const ids = Int32Array.from(h.books, (b) => b[0]), base = new Int32Array(ids.length + 1), first = new Int32Array(ids.length + 1); h.books.forEach(([, c], i) => { base[i + 1] = base[i] + c; first[i + 1] = first[i] + Math.ceil(c / h.block); });
-    out.push({ key, n: Number(n), text: text.id, index: index.id, shards, blocks, ids, base, first, block: h.block });
+    out.push({ key, n: Number(n), text: text.id, split: h.split || Infinity, more: more?.id, index: index.id, shards, blocks, ids, base, first, block: h.block });
   }
   parts = out.sort((a, b) => a.n - b.n); at = Date.now(); return parts;
 }
@@ -20,8 +20,9 @@ export async function status() { const l = await ready(); return { books: l.redu
 const shard = (p, h) => { const from = p.shards[h], size = p.shards[h + 1] - from; return size ? kept(`${p.key}:${h}`, async () => inflateSync(await range(p.index, from, size))) : Buffer.alloc(0); };
 async function pages(p, word, alone) { // כל העמודים שיש בהם את המילה, גם עם אותיות שימוש. null: מילה נפוצה מאוד
   const w = letters(word), out = []; if (w.length < 2) return null; const d = await shard(p, hash(w) % (p.shards.length - 1)); let i = 0; const num = () => { let v = 0, s = 0, b; do { b = d[i++]; v += (b & 127) * 2 ** s; s += 7; } while (b & 128); return v; };
+  const start = w.charCodeAt(0), end = w.charCodeAt(w.length - 1);
   while (i < d.length) {
-    const len = d[i++], name = d.latin1Slice(i, i + len); i += len; const n = num(), size = num(), to = i + size, extra = len - w.length;
+    const len = d[i++], at = i, extra = len - w.length; i += len; const n = num(), size = num(), to = i + size; if (extra < 0 || extra > 3 || d[at + len - 1] !== end || d[at + extra] !== start) { i = to; continue; } const name = d.latin1Slice(at, at + len);
     if (extra >= 0 && extra <= (alone || w.length < 3 ? 0 : 3) && name.endsWith(w) && [...name.slice(0, extra)].every((c) => PRE.includes(c))) { if (!size) { if (!extra) return null; } else { const l = new Uint32Array(n); let v = 0; for (let k = 0; k < n; k++) { v += num(); l[k] = v; } out.push([l, !extra]); } }
     i = to;
   }
@@ -33,7 +34,7 @@ async function phrase(p, w, alone) {
   const sets = []; for (const x of words) { const l = await pages(p, x, alone); if (l) sets.push({ lists: l, size: total(l) }); } if (!sets.length) return null; return sets.every((s) => s.size) ? [[Uint32Array.from(both(sets).keys()), false]] : [];
 }
 const place = (p, n) => { let a = 0, b = p.ids.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (p.base[m] <= n) a = m; else b = m - 1; } return a; };
-async function text(p, n) { const b = place(p, n), k = n - p.base[b], i = p.first[b] + Math.floor(k / p.block); return (await pagesKept(`${p.key}:${i}`, async () => inflateSync(await range(p.text, p.blocks[i], p.blocks[i + 1] - p.blocks[i])))).toString('utf8').split('\f')[k % p.block] || ''; }
+async function text(p, n) { const b = place(p, n), k = n - p.base[b], i = p.first[b] + Math.floor(k / p.block); return (await pagesKept(`${p.key}:${i}`, async () => { const from = p.blocks[i], late = from >= p.split; return inflateSync(await range(late ? p.more : p.text, late ? from - p.split : from, p.blocks[i + 1] - from)); })).toString('utf8').split('\f')[k % p.block] || ''; }
 // בסריקות הסוגריים והפסיקים הפוכים
 const tidy = (t) => t.replace(/\s+/g, ' ').replace(/\)([^()]{1,60})\(/g, '($1)').replace(/\]([^[\]]{1,80})\[/g, '[$1]').replace(/ ([.,:;]+)(?=[^\s.,:;])/g, '$1 ');
 let queue = Promise.resolve(); const answers = new Map();
@@ -51,7 +52,7 @@ async function now(groups, { from = 0, limit = 30, near = null, order = false, a
     };
     for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(one));
     cand.sort((x, y) => y[2] - x[2]); const end = Date.now() + 6000, good = []; let checked = 0; // הסדר הסופי נקבע לפי הטקסט: כמה קרובות המילים זו לזו
-    for (; checked < Math.min(cand.length, 420) && Date.now() < end; checked += 20) await Promise.all(cand.slice(checked, checked + 20).map(async ([p, n, x]) => {
+    for (; checked < Math.min(cand.length, 320) && Date.now() < end; checked += 20) await Promise.all(cand.slice(checked, checked + 20).map(async ([p, n, x]) => {
       const t = await text(p, n), spot = tightest(t, groups, alone); if (!spot || (near != null && groups.length > 1 && !close(t, groups, { near, order, alone }))) return;
       good.push([p, n, (spot[3] <= 0 && spot[2] ? 4000 : spot[3] <= 3 ? 3000 : spot[3] <= 12 ? 2000 : spot[3] <= 40 ? 1000 : 0) + x]);
     }));
