@@ -111,3 +111,13 @@ mark{color:inherit;background:none}.found{background:#ffe27a!important;color:#20
 html.dense .row1{height:27px}html.dense #list{font-size:14px}
 @media (max-width:1000px){#nav{position:absolute;inset:0 0 0 auto;z-index:7;box-shadow:0 0 18px #0004}#stage{position:relative}#side{position:absolute;inset:45% 0 0 0;width:auto;z-index:6;border-top:2px solid var(--main)}}
 @media (max-width:760px){#mineBtn,#setBtn{display:flex!important}#rail{overflow-x:auto!important;justify-content:flex-start!important;gap:0!important}#rail button{flex:0 0 58px}#findForm{width:100%!important}#text{padding-inline:36px 16px!important}#text .flag{right:-34px}}
+
+/* חיפוש מורחב, טבלה, קישורים ומפתחות */
+.modes{display:flex;gap:10px 28px;flex-wrap:wrap;margin-bottom:12px}#tips{margin:-6px 0 10px}#tips:empty{display:none}
+#cols{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.col{width:236px;align-self:stretch;display:flex;flex-direction:column;gap:8px}.col h2{margin:0!important}.col .mk{border:0!important;padding:0!important}.col input{width:100%;font-size:17px}.col .pair{margin-top:auto}.col .pair button{font-size:13px;padding:3px 8px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;max-height:190px;overflow:auto}.chips button{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:14px;background:var(--pick);border-color:transparent;font-size:15px}.chips svg{width:12px;height:12px}.gap{max-width:140px}
+.opts.tight{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))!important;gap:2px 10px!important}.opts.tight small{color:var(--soft)}
+mark.ref{background:none;color:var(--main);cursor:pointer;border-bottom:1px dotted currentColor}mark.ref:hover{background:var(--hover)}#text>div.linked{box-shadow:inset -3px 0 var(--main)}
+#navBody h3{font-size:14px;color:var(--main);margin:10px 4px 2px}.key{margin-top:8px}.key summary{cursor:pointer}.key small{color:var(--soft)}.places .pair{justify-content:flex-end;max-width:60%}.places .pair button{padding:1px 8px;font-size:14px}.letter{color:var(--main);margin:18px 0 0}
+.hit>small{color:var(--soft)}
+.hit:not(.count)>small{display:block}.gap{max-width:176px}#navTabs{flex-wrap:wrap}#navTabs button{flex:1 0 30%!important}#home.mine>input{display:block;width:100%;margin-top:10px}.wide>.pair,.wide>input{margin-bottom:10px}

@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const icon = (name) => { const d = document.createElement('span'); d.innerHTML = `<svg aria-hidden="true"><use href="icons.svg#${name}"/></svg>`; return d.firstChild; };
 // הנתונים של המנהל נשמרים בנפרד, נשלחים למאגר, ונמחקים מהמחשב ביציאה
-const SYNC = new Set(['stars', 'recent', 'notes', 'lists', 'desks', 'log', 'quick', 'hidden', 'set']); let own = '', waiting = new Set(), pushing;
+const SYNC = new Set(['stars', 'recent', 'notes', 'lists', 'desks', 'log', 'quick', 'hidden', 'set', 'index']); let own = '', waiting = new Set(), pushing;
 const keep = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(own + k)) ?? d; } catch { return d; } },
   set(k, v, silent) { try { localStorage.setItem(own + k, JSON.stringify(v)); } catch { /* הדפדפן חוסם שמירה */ } if (own && SYNC.has(k) && !silent) { const t = keep.get('times', {}); t[k] = Date.now(); keep.set('times', t); waiting.add(k); const slow = ['recent', 'log'].includes(k); if (!slow || !pushing) { clearTimeout(pushing); pushing = setTimeout(push, slow ? 120000 : 6000); } } },
@@ -274,7 +274,7 @@ const X = setup({ S, $, el, icon, keep, toast, open, pdf: () => pdf(), byId: (id
 window.addEventListener('hashchange', route);
 function closeBook() { turn++; X.closed(); S.view?.close(); S.view = null; S.book = null; if (document.fullscreenElement) document.exitFullscreen(); }
 async function open(b, at, head, words) {
-  if (S.book?.id === b.id) { if (words && S.view?.info) { S.view.words = words; await S.view.redraw(); } if (S.view?.info && (at || head)) S.view.show(head ? S.view.heading(head) : at); else if (at) pdf()?.go(at); return; }
+  if (S.book?.id === b.id) { if (words && S.view?.info) { S.view.words = words; await S.view.redraw(); } if (S.view?.info && (at || head)) S.view.show(head ? S.view.heading(head) : at); else if (at) { const p = pdf(); if (p && words) X.setWords(words.flatMap((w) => plain(w).split(' '))); p?.go(at); } return; }
   closeBook(); const mine = ++turn;
   X.log('book', b.title, b.id); const before = S.tabs.indexOf(S.last); if (!S.tabs.includes(b.id) && before >= 0 && X.get().tabs === 'same') S.tabs[before] = b.id;
   if (!S.tabs.includes(b.id)) { S.tabs.push(b.id); if (S.tabs.length > 12) S.tabs.shift(); } S.last = b.id;
@@ -290,7 +290,7 @@ async function open(b, at, head, words) {
       const web = b.kind === 'hb' ? await hebrewBook(b.n) : S.web.get(b.id); if (mine !== turn) return;
       if (b.kind !== 'hb' && !b.path.toLowerCase().endsWith('.pdf')) throw new Error('קובץ כזה אינו מוצג באתר. אפשר להוריד אותו.');
       if (!web) throw new Error('הספר עדיין לא מוכן לקריאה באתר. נסה בעוד כמה דקות.');
-      const box = $('view'); b.web = web; S.view = new PdfView(box, bookParts(web), { onPage: page, page: at || 1, zoom: keep.get('fit', 'width'), two: S.two });
+      const box = $('view'); b.web = web; S.view = new PdfView(box, bookParts(web), { onPage: page, page: at || 1, zoom: keep.get('fit', 'width'), two: S.two }); S.view.words = (words || []).flatMap((w) => plain(w).split(' '));
     }
     const v = S.view; if (v instanceof PdfView) v.onDraw = X.drawPage; await v.open(); if (mine !== turn) { v.close(); return; }
     const toc = await v.outline(); if (mine !== turn) return;

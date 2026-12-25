@@ -35,3 +35,20 @@ export function cache(max) {
     kept.set(key, item); item.value.catch(() => kept.delete(key)); return item.value;
   };
 }
+
+// קריאת קטעים מתוך קובץ גדול שבגרסה. הכתובת הזמנית של גיטהאב נשמרת לכמה דקות
+const urls = new Map();
+export async function assets(tag) { const out = [], r = await (await gh(`/releases/tags/${tag}`)).json(); for (let p = 1; ; p++) { const l = await (await gh(`/releases/${r.id}/assets?per_page=100&page=${p}`)).json(); out.push(...l); if (l.length < 100) return new Map(out.filter((a) => a.state !== 'starter').map((a) => [a.name, { id: a.id, size: a.size }])); } }
+async function link(id, fresh) {
+  const old = urls.get(id); if (old && !fresh && Date.now() < old.until) return old.url;
+  const url = (async () => { const r = await fetch(`${API}/releases/assets/${id}`, { redirect: 'manual', signal: AbortSignal.timeout(30000), headers: { Authorization: `Bearer ${KEY}`, 'User-Agent': 'books-site', Accept: 'application/octet-stream' } }); await r.body?.cancel(); if (!r.headers.get('location')) throw new GitError(r.status); return r.headers.get('location'); })();
+  urls.set(id, { url, until: Date.now() + 24e4 }); url.catch(() => urls.delete(id)); return url;
+}
+export async function range(id, from, length) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(await link(id, i > 0), { signal: AbortSignal.timeout(30000), headers: { Range: `bytes=${from}-${from + length - 1}` } }); if (r.status !== 206) { await r.body?.cancel(); throw new GitError(r.status); }
+      return Buffer.from(await r.arrayBuffer());
+    } catch (e) { if (i >= 2) throw e; await new Promise((ok) => setTimeout(ok, 400 * (i + 1))); }
+  }
+}

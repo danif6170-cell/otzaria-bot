@@ -1,4 +1,5 @@
 // אתר הספרים. אורח קורא ומחפש; כל פעולה אחרת שלו מחכה לאישור המנהל, ומתבצעת פעם אחת בלבד.
+import './memory.js';
 import http from 'node:http';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -6,7 +7,9 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { cache, file, gh, put, remove } from './github.js';
-import { bare, gematria, library, packed, plain, search, spellings, value, where, line } from './library.js';
+import { bare, gematria, library, packed, plain, resolve, search, spellings, value, where, line } from './library.js';
+import * as dict from './words.js';
+import * as scans from './scans.js';
 import * as bot from './bot.js';
 import * as hebrew from './hebrew.js';
 
@@ -45,7 +48,7 @@ const perform = (q) => put('main', `requests/${Date.now()}-${q.id}.json`, JSON.s
 function granted(guest, kind) { const g = state.grants[guest]?.[kind]; return g && g.until > Date.now() && g.uses > 0 ? g : null; }
 
 // ---------- הספרים ----------
-const parts = cache(80e6); let tables, tablesAt = 0;
+const parts = cache(50e6); let tables, tablesAt = 0;
 async function lists() {
   if (tables && Date.now() - tablesAt < 10000) return tables;
   const read = async (n) => { let t; try { t = (await file('main', n)).toString('utf8'); } catch (e) { if (e.status === 404) return []; throw e; } const [h, ...r] = t.replace(/^\ufeff/, '').split(/\r?\n/).filter(Boolean).map((l) => l.split('\t')); return h ? r.map((x) => Object.fromEntries(h.map((k, i) => [k, x[i] || '']))) : []; };
@@ -60,6 +63,37 @@ async function catalog(id) {
 let guestLibrary;
 async function send(res, req, data, type, age = 0) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Cache-Control': age ? `private, max-age=${age}` : 'no-store' }); res.end(data); }
 async function body(req, max) { const l = []; let n = 0; for await (const c of req) { n += c.length; if (n > max) throw new Refuse(413, 'הקובץ גדול מדי'); l.push(c); } return Buffer.concat(l); }
+
+// ---------- מה מחפשים ----------
+const only = (w) => plain(w).replace(/[^א-ת]/g, ''), without = (q) => String(q.get('n') || '').split(/\s+/).map(only).filter((w) => w.length > 1).slice(0, 5);
+const apart = (q) => { const d = q.get('d'); if (d == null || d === '') return null; const l = d.split(',').slice(0, 8).map((x) => (x === '' ? 50 : Math.max(0, Math.min(50, Number(x) || 0)))); return l.length > 1 ? l : l[0]; };
+const SMALL = new Set('שלא לא של על את כל אם או גם הוא היא הם הן זה זו זאת אין יש כי אשר מן עם אל עד רק אף בין לו לה לי להם אבל אלא'.split(' ')); // מילות קישור אינן מורחבות
+async function wanted(q, most) { // הופך את מה שנכתב לקבוצות של חלופות
+  const on = (k) => q.get(k) === '1', table = on('t'), raw = String(q.get('q') || '').slice(0, 6000).normalize('NFC').replace(/[״“”„]/g, '"').replace(/[׳’]/g, "'").replace(/\s*\/\s*/g, '/').split(/\s+/).filter(Boolean).slice(0, 8).map((g) => g.split('/').filter(Boolean).slice(0, most));
+  let groups = [], fix = null; const typed = [];
+  for (const g of raw) {
+    const out = [];
+    for (const w of g) {
+      if (/[*?]/.test(w)) { const l = (await dict.complete(w, most)).map(([x]) => x); out.push(...(l.length ? l : [only(w)])); }
+      else if (w.includes('_') || (!table && /[א-ת][־-][א-ת]/.test(w))) { const l = w.split(/[_־-]/).map(only).filter((x) => x.length > 1); if (w.includes('_')) out.push(l.join(' ')); else out.push(...l); }
+      else if (table && /[א-ת]["'][א-ת]?/.test(w)) out.push(w.replace(/[^א-ת"']/g, '')); else out.push(only(w));
+    }
+    const l = [...new Set(out)].filter((w) => w.length > 1); if (l.length) { groups.push(l); typed.push(g.length === 1 ? g[0] : ''); }
+  }
+  if (on('a') && !table) for (let n = Math.min(4, groups.length); n > 0; n--) for (let i = 0; i + n <= groups.length; i++) { // בית דין הוא גם ב"ד, ולהפך
+    const part = typed.slice(i, i + n); if (part.some((w) => !w || w.includes('*'))) continue; const { open, as, short } = await dict.acronyms(part.join(' '));
+    if (n > 1 && short.length) { groups.splice(i, n, [part.map(only).join(' '), ...short]); typed.splice(i, n, ''); } else if (n === 1 && open.length && /["']/.test(part[0])) { groups[i] = [as, ...open.slice(0, 5)]; typed[i] = ''; }
+  }
+  if (on('s') || on('r') || on('y')) groups = await Promise.all(groups.map(async (g, i) => {
+    if (g.length > 1 && typed[i] === '') return g; const out = [...g], w = g[0]; if (/[ "']/.test(w) || SMALL.has(w)) return g;
+    if (on('r')) { const [root] = await dict.roots(w); out.push(...(await dict.forms(root || w, w, most)).map(([x]) => x)); }
+    if (on('y')) { const l = (await dict.synonyms(w)).slice(0, on('r') ? 4 : 8).map(([x]) => x); out.splice(1, 0, ...l); }
+    if (on('s')) for (const x of g.flatMap(spellings)) out.push(x); return [...new Set(out)].slice(0, most);
+  }));
+  if (!Number(q.get('from'))) { const l = await Promise.all(typed.map(async (w, i) => (w && !/["'*?_]/.test(w) && groups[i]?.length === 1 ? await dict.correct(w).catch(() => '') : ''))); if (l.some(Boolean)) fix = typed.map((w, i) => l[i] || w || raw[i]?.join('/')).join(' '); }
+  return { groups, fix };
+}
+const linkFile = (id, p) => packed('links', `l/${String(id % 100).padStart(2, '0')}/${id}/${p}.gz`); let kindsNow; const linkKinds = () => (kindsNow ||= packed('links', 'kinds.json').then((b) => JSON.parse(b)).catch((e) => { kindsNow = null; throw e; }));
 
 let personal = null;
 const uploads = new Map();
@@ -80,15 +114,41 @@ const api = {
     const asked = admin ? await waiting() : [];
     return { books: books.filter((b) => admin || ok.has(b.id)).map(({ id, title, author, topic, pages, size, path }) => ({ id, title, author, topic, pages, size, path, ...(admin ? { open: ok.has(id) } : {}) })), web: web.filter((w) => admin || ok.has(w.id)), asked };
   },
-  // q: מילים. קו נטוי בין מילים הוא "או". x: בלי אותיות שימוש, s: מלא וחסר, n: מילים לשלילה, d: מרחק מרבי, o: לפי הסדר
+  // q: מילים. קו נטוי בין מילים הוא "או", קו תחתון מחבר ביטוי (בית_דין), וכוכבית היא השלמה. x: בלי אותיות שימוש, s: מלא וחסר, r: שורש, y: נרדפות, a: ראשי תיבות,
+  // n: מילים לשלילה, d: מרחק מרבי או רשימת מרחקים, o: לפי הסדר, t: טבלה, שבה ראשי תיבות צריכים גרשיים
   async 'GET search'(u, q) {
-    const word = (w) => plain(w).replace(/[^א-ת]/g, ''), groups = String(q.get('q') || '').slice(0, 300).replace(/\s*\/\s*/g, '/').split(/\s+/).map((g) => g.split('/').flatMap((w) => plain(w).split(' ')).map(word).filter((w) => w.length > 1).slice(0, 6)).filter((g) => g.length).slice(0, 8);
-    if (!groups.length) return { total: 0, hits: [], books: [] };
-    const full = q.get('s') === '1' ? groups.map((g) => [...new Set(g.flatMap(spellings))].slice(0, 24)) : groups, id = Number(q.get('book')) || 0, cat = q.get('cat') ? Number(q.get('cat')) : null, near = q.get('d') === null || q.get('d') === '' ? null : Math.max(0, Math.min(50, Number(q.get('d')) || 0)), from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
+    const { groups: full, fix } = await wanted(q, 60); if (!full.length) return { total: 0, hits: [], books: [], used: [], fix };
+    const id = Number(q.get('book')) || 0, cat = q.get('cat') ? Number(q.get('cat')) : null, near = apart(q), from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
     let inside = null; if (cat != null) { inside = new Set([cat]); const { cats } = await library(); for (let more = true; more;) { more = false; for (const [c, p] of cats) if (inside.has(p) && !inside.has(c)) { inside.add(c); more = true; } } }
-    const r = await search(full, { limit: 40, from, near, order: q.get('o') === '1', alone: q.get('x') === '1', not: String(q.get('n') || '').split(/\s+/).map(word).filter((w) => w.length > 1).slice(0, 5), sort: q.get('sort') === 'order' ? 'order' : 'rank', per: id ? 1e9 : 6, count: true, key: JSON.stringify([u.r, full, id, cat, q.get('x'), q.get('n')]), allow: (b) => !(u.r !== 'admin' && b.lock) && (!id || b.id === id) && (!inside || inside.has(b.cat)) });
-    return { total: r.total, checked: r.checked, common: r.common, more: r.more, books: r.books.map(([b, n]) => [`t-${b}`, n]), hits: await Promise.all(r.hits.map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index), text: plainText(await line(book.id, index), full) }))) };
+    const r = await search(full, { limit: 40, from, near, order: q.get('o') === '1', alone: q.get('x') === '1', not: without(q), sort: q.get('sort') === 'order' ? 'order' : 'rank', per: id ? 1e9 : 6, count: true, key: JSON.stringify([u.r, full, id, cat, q.get('x'), q.get('n')]), allow: (b) => !(u.r !== 'admin' && b.lock) && (!id || b.id === id) && (!inside || inside.has(b.cat)) });
+    return { used: full, fix, total: r.total, checked: r.checked, common: r.common, more: r.more, books: r.books.map(([b, n]) => [`t-${b}`, n]), hits: await Promise.all(r.hits.map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index), text: plainText(await line(book.id, index), full) }))) };
   },
+  // אותו חיפוש, בתוך כל ספרי היברובוקס
+  async 'GET scans'(u, q) {
+    if (u.r === 'guest' && !limit(`hbs:${u.id}`, 150, 36e5)) throw new Refuse(429, 'יותר מדי חיפושים. נסה שוב בעוד שעה');
+    const { groups: full, fix } = await wanted(q, 16); if (!full.length) return { total: 0, hits: [], books: [], used: [], fix, indexed: await scans.status() };
+    const near = apart(q), order = q.get('o') === '1', alone = q.get('x') === '1', not = without(q), books = q.get('book') ? new Set([Number(q.get('book'))]) : null, from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
+    const r = await scans.search(full, { from, near, order, alone, not, books, key: JSON.stringify([full, near, order, alone, not, q.get('book')]) });
+    return { ...r, used: full, fix, hits: r.hits.map(({ book, page, text }) => ({ id: `hb-${book}`, line: page, text: plainText(text, full) })), books: r.books.map(([b, n]) => [`hb-${b}`, n]), indexed: await scans.status() };
+  },
+  async 'GET complete'(u, q) { return { words: await dict.complete(String(q.get('q') || '').slice(0, 30), 14) }; },
+  // כל מה שאפשר להוסיף למילה: צורות לפי שורש, נרדפות, ראשי תיבות וכתיב דומה
+  async 'GET words'(u, q) {
+    const raw = clean(q.get('w'), 60), w = dict.strip(raw); if (w.length < 2) throw new Refuse(400, 'צריך מילה של שתי אותיות לפחות');
+    const roots = raw.includes(' ') ? [] : await dict.roots(w), root = dict.strip(q.get('root') || '') || roots[0] || '';
+    const [forms, synonyms, acronyms, similar] = await Promise.all([raw.includes(' ') ? [] : dict.forms(root || w, w, 60), dict.synonyms(w), dict.acronyms(raw), dict.similar(w)]);
+    return { roots, root, forms, synonyms, acronyms, similar: similar.list, count: similar.count };
+  },
+  // הקישורים של שורה אחת: לאן היא מפנה, ומי מפנה אליה
+  async 'GET links'(u, q) {
+    const { byId } = await library(), id = Number(q.get('book')), n = Math.max(0, Number(q.get('line')) || 0), b = byId.get(id); if (!b || (u.r !== 'admin' && b.lock)) throw new Refuse(404, 'הספר לא נמצא');
+    let d; try { d = JSON.parse(gunzipSync(await linkFile(id, Math.floor(n / 1000)))); } catch (e) { if (e.status === 404) return { links: [], more: 0 }; throw e; }
+    const kinds = await linkKinds(), seen = new Set(), all = [...d.o.filter((x) => x[0] === n).map((x) => [...x, 1]), ...d.i.filter((x) => x[0] === n).map((x) => [...x.slice(0, 4), 0])].map((x) => ({ book: byId.get(x[1]), line: x[2], kind: kinds[x[3]] || '', out: x.at(-1) })).filter((x) => { const k = x.book && `${x.book.id}/${x.line}`; return k && !(u.r !== 'admin' && x.book.lock) && !seen.has(k) && seen.add(k); });
+    const main = (x) => (/COMMENTARY|TARGUM/.test(x.kind) ? 1 : 0); all.sort((x, y) => main(x) - main(y) || y.out - x.out || y.book.basic - x.book.basic || x.book.at - y.book.at || x.line - y.line);
+    return { links: await Promise.all(all.slice(0, 80).map(async (x) => ({ id: `t-${x.book.id}`, line: x.line, kind: main(x) ? 'מפרשים' : x.out ? 'מקורות' : 'מי הביא את זה', at: await where(x.book, x.line), text: bare(await line(x.book.id, x.line)).replace(/\s+/g, ' ').slice(0, 220) }))), more: Math.max(0, all.length - 80) };
+  },
+  // "שו"ע או"ח סימן א" ← המקום בספרייה
+  async 'GET resolve'(u, q) { const r = (await resolve(clean(q.get('q'), 120))).filter(({ book }) => u.r === 'admin' || !book.lock); return { hits: await Promise.all(r.slice(0, 3).map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index) }))) }; },
   async 'GET gematria'(u, q) {
     const t = String(q.get('q') || '').slice(0, 200), sum = /^\s*\d+\s*$/.test(t) ? Number(t) : value(t); if (!limit(`gem:${u.id}`, 60, 36e5)) throw new Refuse(429, 'יותר מדי חישובים. נסה שוב בעוד שעה');
     const r = sum <= 20000 ? await gematria(sum) : { total: 0, hits: [] }, { byId } = await library();
@@ -163,6 +223,7 @@ const api = {
     await gh('/git/refs', { method: 'POST', body: { ref: `refs/heads/${q.upload}`, sha: c.sha } }); await perform(edit(x.q)); uploads.delete(q.upload); return { done: true };
   },
 };
+for (const k of ['search', 'scans']) api[`POST ${k}`] = (u, q, x) => api[`GET ${k}`](u, new URLSearchParams(Object.entries(q).map(([a, b]) => [a, String(b)])), x); // רשימת צורות ארוכה אינה נכנסת בכתובת
 const admin = (u) => { if (u.r !== 'admin') throw new Refuse(403, 'הפעולה למנהל בלבד'); };
 const thread = (h) => { const l = Array.isArray(h) ? h.slice(-4) : []; if (JSON.stringify(l).length > 250000) return []; return l.filter((t) => t && typeof t.question === 'string' && Array.isArray(t.paragraphs) && Array.isArray(t.sources)).map((t) => ({ question: t.question, paragraphs: t.paragraphs.map((p) => ({ text: String(p.text || ''), sources: p.sources || [], quotes: p.quotes || [] })), sources: t.sources, near: t.near || [] })); };
 async function addAsk(u, kind, data, text) {
@@ -175,12 +236,13 @@ async function waiting() { let l; try { l = await (await gh('/contents/requests?
 // הקטע שמוצג בתוצאה הוא המקום שבו המילים קרובות זו לזו ביותר
 function plainText(html, groups) {
   const t = bare(html).replace(/\s+/g, ' '), gap = '["\'׳״\u0591-\u05c7]*', found = [];
-  groups.forEach((g, k) => { for (const w of g) for (const m of t.matchAll(new RegExp(`${[...w].join(gap)}(?![א-ת])`, 'g'))) found.push([m.index, k]); });
+  groups.forEach((g, k) => { for (const w of g) for (const m of t.matchAll(new RegExp(`${[...w.replace(/["']/g, '')].map((c) => (c === ' ' ? '[^א-ת]+' : c)).join(gap)}(?![א-ת])`, 'g'))) found.push([m.index, k]); });
   found.sort((a, b) => a[0] - b[0]); const last = groups.map(() => -1); let best = null;
   for (const [i, k] of found) { last[k] = i; const have = last.filter((n) => n >= 0), from = Math.min(...have); if (!best || have.length > best[2] || (have.length === best[2] && i - from < best[1] - best[0])) best = [from, i, have.length]; }
   const at = Math.max(0, (best ? best[0] : 0) - 90); return (at ? '…' : '') + t.slice(at, at + 300);
 }
 
+const NO_LINKS = gzipSync('{"o":[],"i":[]}');
 async function read(u, path, req, res) {
   const guest = u.r !== 'admin'; let m;
   if (guest && !limit(`get:${u.id}`, 1500, 36e5)) throw new Refuse(429, 'יותר מדי קריאות. נסה שוב בעוד שעה');
@@ -191,6 +253,7 @@ async function read(u, path, req, res) {
   }
   if (path === 'hebrewbooks.gz') return out(await packed('catalog', 'hebrewbooks.gz'), 3600);
   if ((m = /^t\/(\d+)\/(i|\d+)\.gz$/.exec(path))) { const b = (await library()).byId.get(Number(m[1])); if (!b || (guest && b.lock)) throw new Refuse(404, 'הספר לא נמצא'); return out(await packed('texts', `t/${String(b.id % 100).padStart(2, '0')}/${b.id}/${m[2]}.gz`), 86400); }
+  if ((m = /^l\/(\d+)\/(\d{1,4})\.gz$/.exec(path))) { const b = (await library()).byId.get(Number(m[1])); if (!b || (guest && b.lock)) throw new Refuse(404, 'הספר לא נמצא'); return out(await linkFile(b.id, Number(m[2])).catch((e) => { if (e.status === 404) return NO_LINKS; throw e; }), 86400); }
   if ((m = /^hb\/(\d{1,7})\/(info|\d{1,5})$/.exec(path))) {
     if (!await catalog(`hb-${m[1]}`)) throw new Refuse(404, 'הספר לא נמצא');
     try { return m[2] === 'info' ? await send(res, req, Buffer.from(JSON.stringify({ size: await hebrew.size(m[1]), part: hebrew.PART })), 'application/json; charset=utf-8', 3600) : await out(await hebrew.part(m[1], Number(m[2])), 30 * 86400); }
