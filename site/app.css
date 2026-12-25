@@ -80,3 +80,8 @@ dialog h2{font-size:17px;margin:0 0 8px;color:var(--main)}#snip{width:900px}.col
 @media (max-width:1000px){.cards{grid-template-columns:1fr}#find{width:110px}#toc{max-width:130px}}
 @media (max-width:760px){#app,#app.nolist{grid-template:"tabs" 40px "strip" 38px "main" minmax(0,1fr) "rail" 62px/minmax(0,1fr)}#rail{flex-direction:row;justify-content:space-around;border:0;border-top:1px solid var(--line);padding:3px 0;overflow:hidden}#rail span{width:42px;height:32px}#logout{margin:0}#addBtn{display:none!important}#panel{position:fixed;inset:78px 0 62px 0;z-index:10;border:0}#app:not(.showlist) #panel{display:none}#bar{flex-wrap:wrap;gap:6px}#bookTitle{flex-basis:100%}#home{padding:14px}.cols{grid-template-columns:1fr}.pane{height:28vh}#text{padding:14px 16px 60px}.searchline button,.askline button{padding:9px 12px}}
 .name0{margin:auto}
+#printForm{width:360px;max-width:84vw}#printForm p{margin:0 0 10px}#printForm label{display:grid;gap:3px;min-width:0}#printForm select{max-width:100%}#printStatus{min-height:1.5em;margin-top:10px!important}
+#paper{display:none}
+@media print{html,body{height:auto;background:#fff}body{color:#000}body>*{display:none!important}body>#paper{display:block!important;color-scheme:light}
+#paper.scan div{height:100vh;break-after:page;overflow:hidden}#paper.scan div:last-child{break-after:auto}#paper.scan img{display:block;width:100%;height:100%;object-fit:contain}
+#paper.letters{font:15pt/1.55 Frank,"FrankRuehl","David",serif;text-align:justify}#paper .top{font-weight:700;text-align:center;border-bottom:1px solid #999;margin:0 0 4mm;padding-bottom:2mm}#paper h1,#paper h2,#paper h3,#paper h4{color:#000;break-after:avoid;margin:.5em 0 .2em;font-size:1.2em}}

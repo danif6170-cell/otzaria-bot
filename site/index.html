@@ -64,7 +64,9 @@
 </div>
 <dialog id="snip"><div class="cols"><div><h2>תמונה</h2><div class="pane"><img id="snipImg" alt="הקטע שסומן"></div><div class="row"><button id="copyImg">העתק תמונה</button><button id="saveImg">שמור תמונה</button></div></div><div><h2>הטקסט שזוהה</h2><textarea id="snipText" class="pane"></textarea><div class="row"><button id="copyText">העתק טקסט</button><button id="searchText">חפש ספר בשם הזה</button></div></div></div><p id="snipStatus" role="status"></p><button class="close" aria-label="סגור">סגור</button></dialog>
 <dialog id="add"><form id="addForm"><h2>הוסף ספר מהמחשב</h2><label>קובץ<input id="file" type="file" accept=".pdf,.docx,.txt,.epub" required></label><label>שם הספר<input id="addTitle" required maxlength="150"></label><label>מחבר<input id="addAuthor" maxlength="100"></label><label>נושא<input id="addTopic" maxlength="60" placeholder="כללי"></label><label class="check"><input id="addOcr" type="checkbox" checked> זהה את הטקסט בסריקה, כדי שאפשר יהיה לחפש ולהעתיק</label><p id="addStatus" role="status"></p><div class="row"><button class="main">העלה למאגר</button><button type="button" class="close">ביטול</button></div></form></dialog>
+<dialog id="printBox"><form id="printForm"><h2>הדפסה</h2><p id="printBook"></p><div class="cols" id="printPages"><label>מעמוד<input id="printFrom" type="number" min="1"></label><label>עד עמוד<input id="printTo" type="number" min="1"></label></div><div class="cols" id="printHeads"><label>מ<select id="headFrom"></select></label><label>עד<select id="headTo"></select></label></div><p id="printStatus" role="status"></p><div class="row"><button class="main">הדפס</button><button type="button" class="close">ביטול</button></div></form></dialog>
 <div id="toast" role="status" hidden></div>
+<div id="paper"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

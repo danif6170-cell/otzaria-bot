@@ -379,12 +379,49 @@ function buildTools() {
     tool('full', 'מסך מלא', () => (document.fullscreenElement ? document.exitFullscreen() : $('reader').requestFullscreen())),
     tool('plus', 'הגדל', () => zoom(1.15)), tool('minus', 'הקטן', () => zoom(1 / 1.15)), el('hr'),
     ...(scan ? [tool('snip', 'סמן קטע והעתק', startSnip)] : []),
+    ...(b && !b.lock ? [tool('print', 'הדפס', openPrint)] : []),
     ...(b ? [tool(on ? 'star-on' : 'star', on ? 'הסר מהמועדפים' : 'הוסף למועדפים', () => star(b))] : []),
     ...(scan ? [el('hr'), tool('down', 'הורד למחשב', download)] : []),
     ...(b?.kind === 'hb' ? [...(wait ? [] : [tool('take', S.admin ? 'קח למאגר שלי' : 'בקש להוסיף למאגר', () => take(b)), tool('ocr', S.admin ? 'קח למאגר עם זיהוי טקסט' : 'בקש להוסיף עם זיהוי טקסט', () => take(b, true))]), tool('out', 'פתח באתר היברובוקס', () => outside(b))] : []),
     ...(mine ? [...(S.web.get(b.id)?.text === '0' ? [tool('ocr', 'זהה את הטקסט בספר', () => send({ action: 'ocr', id: b.id, title: b.title, ocr: true }, 'זיהוי הטקסט התחיל. בספר גדול זה יכול לקחת שעה ויותר.'))] : []), ...(S.admin ? [tool('open', b.open ? 'סגור לאורחים' : 'פתח לאורחים', share, !!b.open)] : []), tool('trash', 'מחק מהמאגר', erase)] : []),
   ]);
 }
+// ---------- הדפסה ----------
+function openPrint() {
+  const p = pdf(), v = S.view; if (!p && !v?.info) { toast('הספר עוד נפתח'); return; }
+  const toc = p ? [] : v.info.toc; $('printBook').textContent = $('bookTitle').textContent; $('printStatus').className = ''; $('printStatus').textContent = '';
+  $('printPages').hidden = !p; $('printHeads').hidden = !toc.length;
+  if (p) for (const [id, n] of [['printFrom', p.want], ['printTo', p.want]]) { $(id).max = p.count; $(id).value = n; }
+  else if (toc.length) {
+    const now = Math.max(0, toc.findLastIndex(([, , n]) => n <= v.at));
+    for (const id of ['headFrom', 'headTo']) { $(id).replaceChildren(...toc.map(([l, t], i) => el('option', { value: i, textContent: `${'  '.repeat(l)}${t}` }))); $(id).value = now; }
+  } else $('printStatus').textContent = 'יודפס החלק הפתוח עכשיו';
+  $('printBox').showModal();
+}
+$('printForm').onsubmit = async (ev) => {
+  ev.preventDefault(); const p = pdf(), v = S.view, st = $('printStatus'), box = $('printBox'), button = $('printForm').querySelector('.main'), paper = $('paper'), urls = [], sheet = el('style'); document.getElementById('sheet')?.remove(); sheet.id = 'sheet'; st.className = ''; button.disabled = true;
+  const live = () => box.open && S.view === v;
+  try {
+    paper.replaceChildren(); paper.className = p ? 'scan' : 'letters';
+    if (p) {
+      let a = Math.round(Number($('printFrom').value)), b = Math.round(Number($('printTo').value)); if (a > b) [a, b] = [b, a];
+      if (!(a >= 1) || b > p.count) throw new Error(`יש בספר ${p.count} עמודים`); if (b - a >= 100) throw new Error('אפשר להדפיס עד 100 עמודים בכל פעם');
+      for (let n = a; n <= b; n++) { st.textContent = `מכין עמוד ${n - a + 1} מתוך ${b - a + 1}`; const blob = await p.picture(n); if (!live()) return; const u = URL.createObjectURL(blob), img = el('img', { src: u }); urls.push(u); await img.decode(); paper.append(el('div', {}, img)); }
+      sheet.textContent = '@page{margin:0}';
+    } else {
+      const { toc, starts } = v.info; let from = starts[v.current], to = starts[v.current + 1];
+      if (toc.length) { let a = Number($('headFrom').value), b = Number($('headTo').value); if (a > b) [a, b] = [b, a]; from = toc[a][2]; to = toc.slice(b + 1).find((t) => t[2] > toc[b][2])?.[2] ?? starts[v.last]; }
+      paper.append(el('p', { className: 'top', textContent: $('bookTitle').textContent }));
+      for (let k = v.part(from); k < v.last && starts[k] < to; k++) { st.textContent = 'מכין להדפסה…'; const rows = await v.load(k); if (!live()) return; rows.forEach((h, i) => { const n = starts[k] + i; if (n >= from && n < to) { const d = el('div'); d.append(safe(h)); paper.append(d); } }); }
+      sheet.textContent = '@page{margin:16mm}';
+    }
+    document.head.append(sheet); box.close(); await document.fonts.ready; window.print();
+  } catch (e) { console.error(e); st.className = 'err'; st.textContent = e.message; } finally {
+    button.disabled = false;
+    // בטלפון חלון ההדפסה נפתח אחרי שהפקודה חוזרת, ולכן הניקוי ממתין
+    const mine = [...paper.childNodes]; setTimeout(() => { mine.forEach((n) => n.remove()); sheet.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); }, 60000);
+  }
+};
 async function download() {
   const b = S.book, web = b.web || S.web.get(b.id); if (!web) return toast('הספר עוד לא מוכן להורדה מהאתר');
   const parts = bookParts(web), list = [];

@@ -96,6 +96,13 @@ export class PdfView {
       if (!s.el.childElementCount) s.el.textContent = 'הדף לא נטען. גלול שוב כדי לנסות.';
     }
   }
+  // דף מלא להדפסה, חד יותר מהמסך
+  async picture(n) {
+    const page = await this.doc.getPage(n), one = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: Math.min(200 / 72, Math.sqrt(6e6 / (one.width * one.height))) });
+    const canvas = document.createElement('canvas'); canvas.width = Math.round(v.width); canvas.height = Math.round(v.height);
+    await page.render({ canvas, viewport: v, intent: 'print' }).promise;
+    const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.9)); canvas.width = canvas.height = 0; return blob;
+  }
   mark(s) { if (!this.query) return; for (const x of s.el.querySelectorAll('.textLayer span')) if (plain(x.textContent).includes(this.query)) x.classList.add('hit'); }
   async text(n) { const c = await (await this.doc.getPage(n)).getTextContent(); return c.items.map((i) => i.str + (i.hasEOL ? '\n' : '')).join(''); }
   async outline() {
