@@ -62,7 +62,7 @@ async function body(req, max) { const l = []; let n = 0; for await (const c of r
 
 const uploads = new Map();
 const api = {
-  async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: bot.enabled(u?.r !== 'admin'), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
+  async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: bot.free() || bot.paid(), paid: bot.paid(), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
   async 'POST login'(u, q, { req, res }) {
     if (!limit(`in:${ip(req)}`, 6, 9e5) || !limit('in', 300, DAY)) throw new Refuse(429, 'יותר מדי ניסיונות. נסה שוב בעוד רבע שעה');
     if (!equal(String(q.password || '').trim(), PASSWORD)) throw new Refuse(403, 'הסיסמה שגויה');
@@ -105,23 +105,25 @@ const api = {
   async 'POST revoke'(u) { admin(u); state.grants = {}; for (const a of state.asks) if (a.status === 'ok') a.status = 'no'; await save(); return {}; },
   async 'POST open'(u, q) { admin(u); const s = new Set(state.open); if (q.open) s.add(clean(q.id, 60)); else s.delete(q.id); state.open = [...s]; await save(); return {}; },
   async 'POST dismiss'(u, q) { admin(u); if (!/^requests\/[\w-]+\.json$/.test(q.file)) throw new Refuse(400, 'בקשה לא תקינה'); await remove('main', q.file); return {}; },
-  // שאלה אחת לגמיני. לאורח: רק השאלה שאושרה, או רשות שניתנה לו לכמה שאלות
+  // שאלה לגמיני. אורח שואל בחינם במפתח החינמי; במפתח בתשלום רק מה שהמנהל אישר
   async 'POST ask'(u, q, { res, req }) {
-    if (!bot.enabled(u.r !== 'admin')) throw new Refuse(503, 'גמיני אינו מחובר לאתר');
-    let question = clean(q.question, 1500), history = [], undo = () => {};
-    if (u.r === 'guest') {
-      const a = q.ask && state.asks.find((x) => x.id === q.ask && x.guest === u.id && x.kind === 'gemini' && x.status === 'ok'), g = granted(u.id, 'gemini');
-      if (a) { question = a.data.question; history = a.data.history || []; a.status = 'done'; undo = () => { a.status = 'ok'; }; } else if (g && question) { history = thread(q.history); g.uses--; undo = () => { g.uses++; }; } else {
-        if (!question) throw new Refuse(400, 'לא נכתבה שאלה'); return addAsk(u, 'gemini', { question, history: thread(q.history) }, question);
-      }
-      save();
-    } else history = thread(q.history);
-    if (!question) throw new Refuse(400, 'לא נכתבה שאלה');
+    let question = clean(q.question, 1500), history = thread(q.history), undo = () => {}, pay = u.r === 'admin' && bot.paid();
+    if (u.r === 'guest' && (q.ask || q.paid)) {
+      if (!bot.paid()) throw new Refuse(503, 'גמיני בתשלום אינו מחובר לאתר');
+      const a = q.ask && state.asks.find((x) => x.id === q.ask && x.guest === u.id && x.kind === 'gemini' && x.status === 'ok'), g = !q.ask && granted(u.id, 'gemini');
+      if (q.ask && !a) throw new Refuse(403, 'האישור הזה כבר נוצל או בוטל');
+      if (!a && !question) throw new Refuse(400, 'לא נכתבה שאלה');
+      if (!a && !g) return addAsk(u, 'gemini', { question, history }, question);
+      if (a) { question = a.data.question; history = a.data.history || []; a.status = 'done'; undo = () => { a.status = 'ok'; }; } else { g.uses--; undo = () => { g.uses++; }; }
+      pay = true; save();
+    } else if (!question) throw new Refuse(400, 'לא נכתבה שאלה');
+    else if (!pay && !bot.free()) throw new Refuse(503, 'גמיני החינמי אינו מחובר לאתר');
+    else if (u.r === 'guest' && (!limit(`q:${u.id}`, 20, DAY) || !limit(`q:${ip(req)}`, 40, DAY))) throw new Refuse(429, 'הגעת למכסת השאלות החינמיות להיום. אפשר לבקש מהמנהל תשובה בגמיני בתשלום');
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     const signal = { aborted: false }; res.on('close', () => { signal.aborted = true; });
     const beat = setInterval(() => res.write('\n'), 15000);
-    try { const turn = await bot.ask(question, history, u.r === 'guest', (t) => res.write(`${JSON.stringify({ step: t })}\n`), signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: undefined } })}\n`); }
-    catch (e) { undo(); if (u.r === 'guest') save(); if (!e.code) console.error('ask', e); res.write(`${JSON.stringify({ error: e.code ? e.message : 'התשובה נכשלה. נסה שוב' })}\n`); } finally { clearInterval(beat); res.end(); }
+    try { const turn = await bot.ask(question, history, { guest: u.r === 'guest', pay }, (t) => res.write(`${JSON.stringify({ step: t })}\n`), signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: undefined } })}\n`); }
+    catch (e) { undo(); if (u.r === 'guest' && pay) save(); if (!e.code) console.error('ask', e); res.write(`${JSON.stringify({ error: e.code ? e.message : 'התשובה נכשלה. נסה שוב' })}\n`); } finally { clearInterval(beat); res.end(); }
     return null;
   },
   async 'POST upload'(u, q) {

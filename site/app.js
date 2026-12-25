@@ -20,7 +20,7 @@ $('guestForm').onsubmit = (ev) => { ev.preventDefault(); keep.set('name', $('gue
 $('adminForm').onsubmit = (ev) => { ev.preventDefault(); enter('login', { password: $('password').value, remember: $('remember').checked }, ev.target); };
 $('logout').onclick = async () => { await call('logout', { body: {} }).catch(() => {}); location.hash = ''; location.reload(); };
 async function start() {
-  const me = await call('me'); S.admin = me.role === 'admin'; S.gemini = me.gemini;
+  const me = await call('me'); S.admin = me.role === 'admin'; S.gemini = me.gemini; S.paid = me.paid;
   if (!me.role) { $('guestName').value = keep.get('name', ''); $('login').hidden = false; return; }
   await loadMine(); await loadAsks();
   $('login').hidden = true; $('app').hidden = false; $('askBtn').hidden = !S.gemini; $('logout').textContent = S.admin ? 'יציאה' : 'החלף כניסה';
@@ -54,7 +54,7 @@ function screen(name, ...kids) { closeBook(); S.screen = name; $('app').classLis
 function showAsks() {
   const act = (a, label, body, main) => el('button', { textContent: label, className: main ? 'main' : '', onclick: async (e) => { e.target.disabled = true; try { await call('decide', { body: { id: a.id, ...body } }); toast(body.ok ? 'אושר' : 'נדחה'); } catch (x) { toast(x.message); } await loadAsks(); if (body.ok && a.kind === 'edit') schedule(); } });
   const line = (a) => {
-    const r = el('div', { className: 'req' }, el('div', {}, el('strong', { textContent: a.text }), el('p', {}, el('small', { textContent: `${S.admin ? `${a.name}, ` : ''}${a.kind === 'gemini' ? 'שאלה לגמיני' : 'עריכה'}, ${new Date(a.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}` }))));
+    const r = el('div', { className: 'req' }, el('div', {}, el('strong', { textContent: a.text }), el('p', {}, el('small', { textContent: `${S.admin ? `${a.name}, ` : ''}${a.kind === 'gemini' ? 'שאלה לגמיני בתשלום' : 'עריכה'}, ${new Date(a.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}` }))));
     if (S.admin && a.status === 'wait') r.append(act(a, 'אשר פעם אחת', { ok: true }, true), act(a, 'אשר ועוד 5', { ok: true, more: '5' }), act(a, 'אשר ליום שלם', { ok: true, more: 'day' }), act(a, 'דחה', { ok: false }));
     else if (!S.admin && a.status === 'ok') r.append(a.kind === 'gemini' ? el('button', { className: 'main', textContent: 'קבל את התשובה', onclick: () => { showTalk(); sendAsk('', a); } }) : el('button', { className: 'main', textContent: 'בחר את הקובץ', onclick: () => openAdd(a) }));
     else r.append(el('small', { textContent: NAMES[a.status] })); return r;
@@ -68,25 +68,25 @@ $('asksBtn').onclick = () => { history.replaceState(null, '', '#'); showAsks(); 
 $('askBtn').onclick = () => { history.replaceState(null, '', '#'); showTalk(); };
 let busy = false;
 function showTalk() {
-  const box = el('textarea', { placeholder: S.talk.length ? 'המשך על התשובה, או שאל שאלה חדשה' : 'מה תרצה לברר?', maxLength: 1500 }), go = el('button', { className: 'main', textContent: S.admin ? 'שאל' : 'שלח', disabled: busy });
+  const box = el('textarea', { placeholder: S.talk.length ? 'המשך על התשובה, או שאל שאלה חדשה' : 'מה תרצה לברר?', maxLength: 1500 }), go = el('button', { className: 'main', textContent: 'שאל', disabled: busy }), pro = !S.admin && S.paid ? el('button', { textContent: 'בקש בתשלום', title: 'השאלה תישלח לאישור המנהל, ואחרי האישור תיענה בגמיני בתשלום', disabled: busy, onclick: () => { if (box.value.trim()) sendAsk(box.value.trim(), null, true); } }) : '';
   go.onclick = () => { if (box.value.trim()) sendAsk(box.value.trim()); }; box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go.click(); } };
-  screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.admin ? [] : [el('p', { textContent: 'כל שאלה נשלחת לאישור המנהל. אחרי האישור תקבל את התשובה כאן.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
+  screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.admin ? [] : [el('p', { textContent: S.paid ? 'השאלות כאן בגמיני החינמי, בלי אישור. לתשובה בגמיני בתשלום נשלחת בקשה למנהל.' : 'השאלות כאן בגמיני החינמי.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go, pro), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
   $('home').scrollTop = $('home').scrollHeight; box.focus();
 }
 function renderTurn(t) {
   const n = el('div', {}, el('p', { className: 'said', textContent: t.question }));
-  if (t.note) { n.append(el('p', { className: t.bad ? 'err' : '', textContent: t.note })); t.node = n.lastChild; return n; }
+  if (t.note) { n.append(el('p', { className: t.bad ? 'err' : '', textContent: t.note })); t.node = n.lastChild; if (t.retry) n.append(el('button', { textContent: 'בקש מהמנהל תשובה בתשלום', onclick: () => { const q = t.retry; S.talk = S.talk.filter((x) => x !== t); sendAsk(q, null, true); } })); return n; }
   const src = (i) => el('button', { className: 'src', textContent: i, title: t.sources[i - 1]?.title, onclick: () => { const s = t.sources[i - 1]; const b = s && byId(`t-${s.id}`); if (b) open(b, s.index); } });
   for (const p of t.paragraphs) { if (p.text) n.append(el('p', {}, p.text, ...p.sources.map(src))); for (const q of p.quotes) n.append(el('blockquote', {}, q.text, src(q.source))); }
   if (!t.paragraphs.length) n.append(el('p', { textContent: 'לא נמצאה תשובה במקורות.' })); if (t.missing?.length) n.append(el('p', { textContent: `לא נמצא: ${t.missing.join(', ')}` }));
   t.sources.forEach((s, i) => n.append(el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), src(i + 1)))); return n;
 }
-async function sendAsk(question, approved) {
+async function sendAsk(question, approved, paid) {
   if (busy) return; busy = true; const turn = { question: approved?.text || question, note: 'מתחיל…' }, history = S.talk.filter((t) => !t.note).slice(-4).map(({ question, paragraphs, sources, near }) => ({ question, paragraphs, sources, near })); S.talk.push(turn); showTalk();
   try {
-    const r = await askBot({ question, history, ask: approved?.id }, (t) => { turn.note = t; if (turn.node) turn.node.textContent = t; });
+    const r = await askBot({ question, history, ask: approved?.id, paid }, (t) => { turn.note = t; if (turn.node) turn.node.textContent = t; });
     if (r.waiting) { turn.note = 'השאלה נשלחה למנהל. כשהוא יאשר, התשובה תחכה לך ב"בקשות".'; await loadAsks(); } else { delete turn.note; Object.assign(turn, r.turn, { question: turn.question }); if (approved) loadAsks(); }
-  } catch (e) { turn.note = e.message; turn.bad = true; }
+  } catch (e) { turn.note = e.message; turn.bad = true; if (!S.admin && S.paid && !approved && !paid) turn.retry = question; }
   busy = false; if (S.screen === 'talk') showTalk();
 }
 // ---------- חיפוש בתוך כל הספרים ----------
