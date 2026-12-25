@@ -23,7 +23,7 @@ export async function line(id, n) {
 const daf = (t) => t.replace(/^דף /, '');
 export async function where(book, n) {
   const path = []; for (const [l, t, at] of (await info(book.id)).toc) { if (at > n) break; if (l > 0) { path.length = l - 1; path[l - 1] = t; } }
-  return [book.title, ...path.filter(Boolean)].join(', ');
+  return [book.title, ...path.filter((t) => t && plain(t) !== plain(book.title))].join(', ');
 }
 // "תוספות על ברכות ב ב", "רמב"ם הלכות דעות פרק א הלכה ב", "שולחן ערוך אורח חיים א"
 const swap = [[/^רמבם /, 'משנה תורה '], [/^משנה תורה ה(?:לכות)? /, 'משנה תורה הלכות '], [/^שוע /, 'שולחן ערוך '], [/^(תוספות|תוס) (?!על )/, 'תוספות על '], [/^רשי (?!על )/, 'רשי על '], [/^שלחן ערוך /, 'שולחן ערוך '], [/^(?:תלמוד בבלי|גמרא|מסכת) /, '']];
@@ -95,7 +95,15 @@ export function close(text, groups, { near, order, alone }) {
   const go = (k, last, used) => k === groups.length || at[k].some((i) => (order ? (last < 0 || (i > last && i - last - 1 <= near)) : !used.includes(i) && used.every((u) => Math.abs(u - i) - 1 <= near + groups.length - 2)) && go(k + 1, i, [...used, i]));
   return at.every((l) => l.length) && go(0, -1, []);
 }
-async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = () => true, not = [], alone = false, near = null, order = false, sort = 'rank', per: most = 6, count: counts = false } = {}) {
+// הקטע הקצר ביותר שיש בו את כל המילים: [מהמילה, עד המילה, האם לפי הסדר]
+export function tightest(text, groups, alone) {
+  const at = []; plain(text).replace(/[^א-ת ]/g, ' ').split(' ').filter(Boolean).forEach((w, i) => groups.forEach((g, k) => { if (g.some((x) => isWord(w, x, alone))) at.push([i, k]); }));
+  const last = groups.map(() => -1); let best = null;
+  for (const [i, k] of at) { last[k] = i; const from = Math.min(...last); if (from < 0) continue; const row = last.every((n, j) => !j || n > last[j - 1]); if (!best || i - from < best[1] - best[0] || (i - from === best[1] - best[0] && row && !best[2])) best = [from, i, row]; }
+  return best;
+}
+const orders = new Map();
+async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = () => true, not = [], alone = false, near = null, order = false, sort = 'rank', key = '', per: most = 6, count: counts = false } = {}) {
   const { books } = await library(), sets = [], used = [];
   for (const g of groups) {
     const lists = [];
@@ -111,6 +119,15 @@ async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = 
   // ספר שסודר קודם בספרייה הוא בדרך כלל יסודי יותר
   const ranked = [], perBook = new Map(); for (const [n, x] of count) { const b = find(n); if (allow(b)) { ranked.push([x * 10 + b.basic - b.at / books.length * 6, n, b]); perBook.set(b.id, (perBook.get(b.id) || 0) + 1); } }
   ranked.sort(sort === 'order' ? (a, b) => a[1] - b[1] : (a, b) => b[0] - a[0] || a[1] - b[1]);
+  if (key && sort === 'rank' && near == null && groups.length > 1 && ranked.length > 1) { // הביטוי עצמו קודם, אחריו מילים קרובות, ובסוף מילים מפוזרות
+    let tier = orders.get(key);
+    if (!tier) {
+      tier = new Map(); const end = Date.now() + 6000, first = ranked.slice(0, 240);
+      for (let i = 0; i < first.length && Date.now() < end; i += 24) await Promise.all(first.slice(i, i + 24).map(async ([, n, b]) => { const t = tightest(await line(b.id, n - b.base), groups, alone); const gap = t ? t[1] - t[0] + 1 - groups.length : 99; tier.set(n, !t ? 0 : gap <= 0 && t[2] ? 4 : gap <= 3 ? 3 : gap <= 12 ? 2 : 1); }));
+      orders.set(key, tier); if (orders.size > 40) orders.delete(orders.keys().next().value);
+    }
+    ranked.sort((a, b) => (tier.get(b[1]) || 0) - (tier.get(a[1]) || 0) || b[0] - a[0] || a[1] - b[1]);
+  }
   const per = new Map(), hits = [], want = from + limit, take = ([, n, book]) => { const k = per.get(book.id) || 0; if (k >= most) return; per.set(book.id, k + 1); hits.push({ book, index: n - book.base }); };
   let checked = null;
   if (near == null || groups.length < 2) { for (const r of ranked) { take(r); if (hits.length > want) break; } }

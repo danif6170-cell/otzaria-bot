@@ -86,7 +86,7 @@ const api = {
     if (!groups.length) return { total: 0, hits: [], books: [] };
     const full = q.get('s') === '1' ? groups.map((g) => [...new Set(g.flatMap(spellings))].slice(0, 24)) : groups, id = Number(q.get('book')) || 0, cat = q.get('cat') ? Number(q.get('cat')) : null, near = q.get('d') === null || q.get('d') === '' ? null : Math.max(0, Math.min(50, Number(q.get('d')) || 0)), from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
     let inside = null; if (cat != null) { inside = new Set([cat]); const { cats } = await library(); for (let more = true; more;) { more = false; for (const [c, p] of cats) if (inside.has(p) && !inside.has(c)) { inside.add(c); more = true; } } }
-    const r = await search(full, { limit: 40, from, near, order: q.get('o') === '1', alone: q.get('x') === '1', not: String(q.get('n') || '').split(/\s+/).map(word).filter((w) => w.length > 1).slice(0, 5), sort: q.get('sort') === 'order' ? 'order' : 'rank', per: id ? 1e9 : 6, count: true, allow: (b) => !(u.r !== 'admin' && b.lock) && (!id || b.id === id) && (!inside || inside.has(b.cat)) });
+    const r = await search(full, { limit: 40, from, near, order: q.get('o') === '1', alone: q.get('x') === '1', not: String(q.get('n') || '').split(/\s+/).map(word).filter((w) => w.length > 1).slice(0, 5), sort: q.get('sort') === 'order' ? 'order' : 'rank', per: id ? 1e9 : 6, count: true, key: JSON.stringify([u.r, full, id, cat, q.get('x'), q.get('n')]), allow: (b) => !(u.r !== 'admin' && b.lock) && (!id || b.id === id) && (!inside || inside.has(b.cat)) });
     return { total: r.total, checked: r.checked, more: r.more, books: r.books.map(([b, n]) => [`t-${b}`, n]), hits: await Promise.all(r.hits.map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index), text: plainText(await line(book.id, index), full) }))) };
   },
   async 'GET gematria'(u, q) {
@@ -172,7 +172,14 @@ async function addAsk(u, kind, data, text) {
   state.asks = [...state.asks.filter((x) => x.status === 'wait' || x.status === 'ok' || Date.now() - x.at < 14 * DAY).slice(-300), a]; await save(); return { waiting: a.id };
 }
 async function waiting() { let l; try { l = await (await gh('/contents/requests?ref=main')).json(); } catch (e) { if (e.status === 404) return []; throw e; } return Promise.all(l.filter((f) => f.name.endsWith('.json')).map(async (f) => ({ ...(await file('main', f.path).then((b) => JSON.parse(b)).catch(() => ({}))), file: f.path }))); }
-function plainText(html, groups) { const t = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '), gap = '["\'׳״\u0591-\u05c7]*'; let at = -1; for (const g of groups) for (const w of g) { const i = t.search(new RegExp(`${[...w].join(gap)}(?![א-ת])`)); if (i >= 0 && (at < 0 || i < at)) at = i; } at = Math.max(0, at - 90); return (at ? '…' : '') + t.slice(at, at + 300); }
+// הקטע שמוצג בתוצאה הוא המקום שבו המילים קרובות זו לזו ביותר
+function plainText(html, groups) {
+  const t = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '), gap = '["\'׳״\u0591-\u05c7]*', found = [];
+  groups.forEach((g, k) => { for (const w of g) for (const m of t.matchAll(new RegExp(`${[...w].join(gap)}(?![א-ת])`, 'g'))) found.push([m.index, k]); });
+  found.sort((a, b) => a[0] - b[0]); const last = groups.map(() => -1); let best = null;
+  for (const [i, k] of found) { last[k] = i; const have = last.filter((n) => n >= 0), from = Math.min(...have); if (!best || have.length > best[2] || (have.length === best[2] && i - from < best[1] - best[0])) best = [from, i, have.length]; }
+  const at = Math.max(0, (best ? best[0] : 0) - 90); return (at ? '…' : '') + t.slice(at, at + 300);
+}
 
 async function read(u, path, req, res) {
   const guest = u.r !== 'admin'; let m;
