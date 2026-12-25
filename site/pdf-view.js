@@ -6,7 +6,7 @@ const GAP = 12;
 // קורא PDF: כל הדפים ברצף, ורק מה שנראה לעין מצויר.
 export class PdfView {
   constructor(box, parts, { onPage, page = 1, zoom = 'width', two = false }) {
-    Object.assign(this, { box, parts, onPage, want: page, zoom, two, sheets: [], live: new Set(), query: '' });
+    Object.assign(this, { box, parts, onPage, want: page, zoom, two, sheets: [], live: new Set(), words: [] });
     this.root = document.createElement('div'); this.root.id = 'pages';
     box.replaceChildren(this.root);
     this.onScroll = () => { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(() => this.update()); };
@@ -89,7 +89,7 @@ export class PdfView {
       const layer = document.createElement('div'); layer.className = 'textLayer'; layer.style.setProperty('--total-scale-factor', v.scale);
       s.layer = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport: v });
       await s.layer.render(); if (s.run !== run) return;
-      s.el.append(layer); this.mark(s);
+      s.el.append(layer); this.mark(s); this.onDraw?.(s);
     } catch (e) {
       if (e?.name === 'RenderingCancelledException' || s.run !== run) return;
       this.live.delete(s); console.error(e);
@@ -103,7 +103,16 @@ export class PdfView {
     await page.render({ canvas, viewport: v, intent: 'print' }).promise;
     const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.9)); canvas.width = canvas.height = 0; return blob;
   }
-  mark(s) { if (!this.query) return; for (const x of s.el.querySelectorAll('.textLayer span')) if (plain(x.textContent).includes(this.query)) x.classList.add('hit'); }
+mark(s) { if (!this.words?.length) return; for (const x of s.el.querySelectorAll('.textLayer span')) { const t = plain(x.textContent); if (this.words.some((w) => t.includes(w))) x.classList.add('hit'); } }
+  // המקום של סימון על הדף, בחלקים מגודל הדף
+  locate(rect) {
+    let best = null, most = 0; for (const s of this.sheets) { const r = s.el.getBoundingClientRect(), w = Math.min(r.right, rect.right) - Math.max(r.left, rect.left), h = Math.min(r.bottom, rect.bottom) - Math.max(r.top, rect.top); if (w > 0 && h > 0 && w * h > most) { most = w * h; best = [s, r]; } }
+    if (!best) return null; const [s, r] = best, x = Math.max(0, (rect.left - r.left) / r.width), y = Math.max(0, (rect.top - r.top) / r.height); return { n: s.n, x, y, w: Math.min(1, (rect.right - r.left) / r.width) - x, h: Math.min(1, (rect.bottom - r.top) / r.height) - y };
+  }
+  zoomTo(f, rect) {
+    this.want = f.n; this.setZoom(Math.min(6, this.scale * Math.min(this.box.clientWidth / (rect.right - rect.left), this.box.clientHeight / (rect.bottom - rect.top)) * 0.96));
+    const e = this.sheets[f.n - 1].el.getBoundingClientRect(), b = this.box.getBoundingClientRect(); this.box.scrollTop += e.top - b.top + (f.y + f.h / 2) * e.height - b.height / 2; this.box.scrollLeft += e.left - b.left + (f.x + f.w / 2) * e.width - b.width / 2;
+  }
   async text(n) { const c = await (await this.doc.getPage(n)).getTextContent(); return c.items.map((i) => i.str + (i.hasEOL ? '\n' : '')).join(''); }
   async outline() {
     const list = [];

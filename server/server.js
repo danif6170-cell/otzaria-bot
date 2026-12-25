@@ -6,7 +6,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { cache, file, gh, put, remove } from './github.js';
-import { library, packed, plain, search, where, line } from './library.js';
+import { gematria, library, packed, plain, search, spellings, value, where, line } from './library.js';
 import * as bot from './bot.js';
 import * as hebrew from './hebrew.js';
 
@@ -61,6 +61,7 @@ let guestLibrary;
 async function send(res, req, data, type, age = 0) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Cache-Control': age ? `private, max-age=${age}` : 'no-store' }); res.end(data); }
 async function body(req, max) { const l = []; let n = 0; for await (const c of req) { n += c.length; if (n > max) throw new Refuse(413, 'הקובץ גדול מדי'); l.push(c); } return Buffer.concat(l); }
 
+let personal = null;
 const uploads = new Map();
 const api = {
   async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: bot.free() || bot.paid(), paid: bot.paid(), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
@@ -79,10 +80,26 @@ const api = {
     const asked = admin ? await waiting() : [];
     return { books: books.filter((b) => admin || ok.has(b.id)).map(({ id, title, author, topic, pages, size, path }) => ({ id, title, author, topic, pages, size, path, ...(admin ? { open: ok.has(id) } : {}) })), web: web.filter((w) => admin || ok.has(w.id)), asked };
   },
+  // q: מילים. קו נטוי בין מילים הוא "או". x: בלי אותיות שימוש, s: מלא וחסר, n: מילים לשלילה, d: מרחק מרבי, o: לפי הסדר
   async 'GET search'(u, q) {
-    const words = plain(q.get('q')).split(' ').filter((w) => w.length > 1).slice(0, 8); if (!words.length) return { total: 0, hits: [] };
-    const cat = q.get('book'), r = await search(words.map((w) => [w]), { limit: 40, allow: (b) => !(u.r !== 'admin' && b.lock) && (!cat || String(b.id) === cat) });
-    return { total: r.total, hits: await Promise.all(r.hits.map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index), text: plainText(await line(book.id, index), words) }))) };
+    const word = (w) => plain(w).replace(/[^א-ת]/g, ''), groups = String(q.get('q') || '').slice(0, 300).replace(/\s*\/\s*/g, '/').split(/\s+/).map((g) => g.split('/').flatMap((w) => plain(w).split(' ')).map(word).filter((w) => w.length > 1).slice(0, 6)).filter((g) => g.length).slice(0, 8);
+    if (!groups.length) return { total: 0, hits: [], books: [] };
+    const full = q.get('s') === '1' ? groups.map((g) => [...new Set(g.flatMap(spellings))].slice(0, 24)) : groups, id = Number(q.get('book')) || 0, cat = q.get('cat') ? Number(q.get('cat')) : null, near = q.get('d') === null || q.get('d') === '' ? null : Math.max(0, Math.min(50, Number(q.get('d')) || 0)), from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
+    let inside = null; if (cat != null) { inside = new Set([cat]); const { cats } = await library(); for (let more = true; more;) { more = false; for (const [c, p] of cats) if (inside.has(p) && !inside.has(c)) { inside.add(c); more = true; } } }
+    const r = await search(full, { limit: 40, from, near, order: q.get('o') === '1', alone: q.get('x') === '1', not: String(q.get('n') || '').split(/\s+/).map(word).filter((w) => w.length > 1).slice(0, 5), sort: q.get('sort') === 'order' ? 'order' : 'rank', per: id ? 1e9 : 6, count: true, allow: (b) => !(u.r !== 'admin' && b.lock) && (!id || b.id === id) && (!inside || inside.has(b.cat)) });
+    return { total: r.total, checked: r.checked, more: r.more, books: r.books.map(([b, n]) => [`t-${b}`, n]), hits: await Promise.all(r.hits.map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index), text: plainText(await line(book.id, index), full) }))) };
+  },
+  async 'GET gematria'(u, q) {
+    const t = String(q.get('q') || '').slice(0, 200), sum = /^\s*\d+\s*$/.test(t) ? Number(t) : value(t); if (!limit(`gem:${u.id}`, 60, 36e5)) throw new Refuse(429, 'יותר מדי חישובים. נסה שוב בעוד שעה');
+    const r = sum <= 20000 ? await gematria(sum) : { total: 0, hits: [] }, { byId } = await library();
+    return { sum, total: r.total, hits: await Promise.all(r.hits.map(async ([id, n, text]) => ({ id: `t-${id}`, line: n, text, at: await where(byId.get(id), n) }))) };
+  },
+  // הסימניות, ההערות וההגדרות של המנהל, כדי שיהיו בכל מחשב
+  async 'GET personal'(u) { admin(u); if (!personal) { try { personal = JSON.parse(await file('site', 'personal.json')); } catch (e) { if (e.status !== 404) throw e; personal = {}; } } return personal; },
+  async 'POST personal'(u, q) {
+    admin(u); await api['GET personal'](u); if (!q || typeof q !== 'object') throw new Refuse(400, 'בקשה לא תקינה');
+    for (const [k, v] of Object.entries(q)) if (/^[a-z]{1,20}$/.test(k) && Array.isArray(v) && v.length === 2 && Number(v[1]) > (personal[k]?.[1] || 0)) personal[k] = [v[0], Number(v[1])];
+    const t = JSON.stringify(personal); if (t.length > 3e6) throw new Refuse(413, 'יותר מדי הערות וסימניות'); await put('site', 'personal.json', t, 'הערות וסימניות'); return {};
   },
   // בקשה של אורח, או פעולה מיידית של המנהל
   async 'POST do'(u, q) {
@@ -155,7 +172,7 @@ async function addAsk(u, kind, data, text) {
   state.asks = [...state.asks.filter((x) => x.status === 'wait' || x.status === 'ok' || Date.now() - x.at < 14 * DAY).slice(-300), a]; await save(); return { waiting: a.id };
 }
 async function waiting() { let l; try { l = await (await gh('/contents/requests?ref=main')).json(); } catch (e) { if (e.status === 404) return []; throw e; } return Promise.all(l.filter((f) => f.name.endsWith('.json')).map(async (f) => ({ ...(await file('main', f.path).then((b) => JSON.parse(b)).catch(() => ({}))), file: f.path }))); }
-function plainText(html, words) { const t = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '), at = Math.max(0, t.search(new RegExp([...words[0]].join('["\'׳״\u0591-\u05c7]*'))) - 90); return (at ? '…' : '') + t.slice(at, at + 260); }
+function plainText(html, groups) { const t = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '), gap = '["\'׳״\u0591-\u05c7]*'; let at = -1; for (const g of groups) for (const w of g) { const i = t.search(new RegExp(`${[...w].join(gap)}(?![א-ת])`)); if (i >= 0 && (at < 0 || i < at)) at = i; } at = Math.max(0, at - 90); return (at ? '…' : '') + t.slice(at, at + 300); }
 
 async function read(u, path, req, res) {
   const guest = u.r !== 'admin'; let m;
