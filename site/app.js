@@ -237,7 +237,7 @@ const byId = (id) => S.mine.find((b) => b.id === id) || S.books.find((b) => b.id
 $('homeBtn').onclick = () => { if (location.hash.length > 1) location.hash = ''; else showHome(); };
 function showHome() {
   closeBook(); S.screen = 'home'; frame(); $('reader').hidden = true; $('home').hidden = false; $('home').className = 'home'; document.title = 'הספרים שלי';
-  const day = today(), item = (b, ...more) => el('button', { className: 'item', onclick: () => open(b) }, icon(b.kind === 'text' ? 'book' : 'pdf'), el('span', { textContent: b.author ? `${b.title}, ${b.author}` : b.title }), ...more);
+  const day = today(), item = (b, ...more) => el('button', { className: 'item', onclick: () => open(b) }, icon(b.kind === 'text' ? 'book' : 'pdf'), el('span', { textContent: [b.title, b.kind === 'hb' ? author(b.author) : b.author].filter(Boolean).join(', ') }), ...more);
   const card = (title, list, empty) => el('div', { className: 'card' }, el('h2', { textContent: title }), ...(list.length ? list : [el('p', { textContent: empty })]));
   const recent = keep.get('recent', []).map((r) => [byId(r.id), r]).filter(([b]) => b).slice(0, 8);
   const cards = [
