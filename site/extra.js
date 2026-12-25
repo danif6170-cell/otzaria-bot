@@ -68,19 +68,18 @@ export function setup({ S, $, el, icon, keep, toast, open, pdf, byId, under, scr
     const run = ++runId, p = pdf(), phrase = /^["״].*["״]$/.test(raw) ? list.join(' ') : '', only = scope() === 'here', out = []; let letters = false;
     const test = (t) => { const x = plain(t); return phrase ? x.includes(phrase) : list.every((w) => x.includes(w)); };
     const bit = (t) => { const x = t.replace(/\s+/g, ' ').trim(), m = rx(list).exec(x), at = Math.max(0, (m?.index || 0) - 45); return (at ? '…' : '') + x.slice(at, at + 130); };
-    results = { q: raw, list: out, done: false, at: -1 }; setWords(list); $('reader').classList.remove('nonav'); nav('results'); const old = () => run !== runId || S.view !== v; let last = 0;
+    const start = here(); $('scope').hidden = true; results = { q: raw, list: out, done: false, at: -1 }; setWords(list); $('reader').classList.remove('nonav'); nav('results'); const old = () => run !== runId || S.view !== v; let last = 0;
     try {
       if (p) {
         const from = only ? p.want : 1, to = only ? p.want : p.count;
-        for (let n = from; n <= to; n++) { st.textContent = `עמוד ${n} מתוך ${to}`; const t = await p.text(n); if (old()) return; letters ||= /[א-ת]/.test(t); if (test(t)) out.push({ n, at: `עמוד ${n}`, text: bit(t) }); if (out.length !== last && (n % 8 === 0 || out.length === 1)) { last = out.length; showResults(); } }
+        for (let n = from; n <= to; n++) { st.textContent = `עמוד ${n} מתוך ${to}`; const t = await p.text(n); if (old()) return; letters ||= /[א-ת]/.test(t); if (test(t)) out.push({ n, at: `עמוד ${n}`, text: bit(t) }); if (results.at < 0 && n >= start && out.at(-1)?.n === n) jump(out.length - 1); else if (out.length !== last && n % 8 === 0) { last = out.length; showResults(); } }
       } else {
         const { starts, toc: heads } = v.info, i = heads.findLastIndex(([, , n]) => n <= v.at), from = only && i >= 0 ? heads[i][2] : 0, to = only && i >= 0 ? heads.slice(i + 1).find((h) => h[2] > from)?.[2] ?? starts[v.last] : starts[v.last]; letters = true;
         for (let k = v.part(from); k < v.last && starts[k] < to; k++) { st.textContent = `${Math.round(k / v.last * 100)}%`; const rows = await v.load(k); if (old()) return; rows.forEach((h, j) => { const n = starts[k] + j; if (n < from || n >= to) return; const t = v.clean(h); if (test(t)) out.push({ n, at: place(n), text: bit(t) }); }); if (out.length !== last) { last = out.length; showResults(); } }
       }
     } catch (e) { if (old()) return; console.error(e); st.textContent = 'החיפוש נעצר'; results.error = e.message; results.done = true; showResults(); return; }
     results.done = true; results.bare = !letters; st.textContent = letters ? out.length.toLocaleString('he') : 'אין טקסט'; showResults();
-    if (out.length) jump(Math.max(0, out.findIndex((r) => r.n >= here())));
-    $('scope').hidden = true;
+    if (out.length && results.at < 0) jump(Math.max(0, out.findIndex((r) => r.n >= start)));
   }
   function jump(i) { if (!results?.list.length) return; const n = results.list.length; results.at = (i + n) % n; const r = results.list[results.at]; const p = pdf(); if (p) p.go(r.n); else S.view.show(r.n); showResults(); }
   function showResults() {
