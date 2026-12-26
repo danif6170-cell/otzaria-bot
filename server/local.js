@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { join } from 'node:path';
-import { bare, library, line, plain, resolve, search, where } from './library.js';
+import { bare, library, cut, line, plain, resolve, search, spellings, spots, where } from './library.js';
 import * as dict from './words.js';
 const DIR = process.env.BOOKS_DIR || '', PORT = Number(process.env.AI_PORT) || 8233, GB = 2 ** 30;
 const MODELS = [['strong.gguf', 15], ['small.gguf', 0]]; // החזק נבחר לבד רק במחשב עם מספיק זיכרון
@@ -50,7 +50,9 @@ async function chat(messages, { max, schema, onText, signal }) {
 }
 
 // ---------- מה מחפשים ----------
-const ASK = new Set('מה מהו מהי מהם מהן מי מתי איפה היכן איך כיצד כמה למה מדוע האם איזה איזו אילו הדין דין דינו הדינים ההלכה הלכה לפי על של את אם או גם רק כל עם בין לבין בלי יש אין זה זו זאת הוא היא הם הן לו לה להם שלו שלה כדי כאשר כשהוא שתהיה יהיה תהיה להיות צריך צריכה צריכים אפשר מותר אסור ומה ומי ומתי ומדוע ולמה ואיך וכמה הסבר תסביר ספר מביא כתוב כתב אומר אומרים אמר דעת לדעת שיטת הבדל ההבדל טעם הטעם מקור המקור עניין בעניין לגבי אותו אותה אדם אני לי לא כן אבל אז אחרי לפני בתוך דבר הזה הזאת'.split(' '));
+// שאלה בלשון ימינו, בלשון הגמרא
+const SPEAK = [[/(מאיזה|מאיזו) (זמן|שעה)|ממתי|מאיזה זמן/g, 'מאימתי'], [/כמה (זמן|שנים)/g, 'שנים'], [/בלי (ידיעתו|רשותו|דעתו|רשות|ידיעה)/g, 'שלא מדעת'], [/מה ההבדל בין/g, '']];
+const ASK = new Set('מה מהו מהי מהם מהן מי מתי איפה היכן איך כיצד כמה למה מדוע האם איזה איזו אילו הדין דין דינו הדינים ההלכה הלכה לפי על של את אם או גם רק כל עם בין לבין בלי יש אין זה זו זאת הוא היא הם הן לו לה להם שלו שלה כדי כאשר כשהוא שתהיה יהיה תהיה להיות צריך צריכה צריכים אפשר מותר אסור ומה ומי ומתי ומדוע ולמה ואיך וכמה הסבר תסביר ספר מביא כתוב כתב אומר אומרים אמר דעת לדעת שיטת הבדל ההבדל טעם הטעם מקור המקור עניין בעניין לגבי אותו אותה אדם אני לי לא כן אבל אז אחרי לפני בתוך דבר הזה הזאת מאיזה מאיזו באיזה באיזו לפיו מהם זהו זוהי שיש שאין שהוא שהיא כך כמו'.split(' '));
 const PLAN = 'אתה עוזר לחפש בספרי הש"ס והפוסקים. לשאלה של הלומד החזר עד שלושה חיפושים. כל חיפוש הוא שתיים או שלוש מילים בודדות שמופיעות בלשון הגמרא או הפוסקים עצמם, ולא בלשון ימינו. דוגמה: לשאלה "מתי אדם מוותר על אבדה שלא ידע עליה" החיפושים הם ["יאוש","שלא","מדעת"], ["אבידה","יאוש"], ["מתייאש","בעלים"].';
 const PLAN_SHAPE = { type: 'object', properties: { searches: { type: 'array', maxItems: 3, items: { type: 'array', minItems: 2, maxItems: 3, items: { type: 'string', maxLength: 24 } } } }, required: ['searches'] };
 const RULES = 'אתה עוזר ללומד תורה. ענה בעברית, אך ורק מתוך המקורות הממוספרים שלפניך. אחרי כל טענה כתוב את מספר המקור בסוגריים מרובעים, למשל [2]. העדף את לשון המקור עצמה. אם יש מחלוקת, הבא את כל הדעות ומי אמר כל אחת. אל תוסיף שום ידיעה שאינה במקורות, ואל תביא מקור שאינו שייך לשאלה. אם המקורות אינם עונים על השאלה, כתוב רק: לא נמצאה תשובה במקורות. ענה בקצרה, עד שישה משפטים.';
@@ -62,10 +64,17 @@ async function places(question) {
   for (let from = Math.max(0, at - 6); from < at; from++) for (const to of [at + 4, at + 3, at + 2]) { const [h] = await resolve(w.slice(from, to).join(' ').replace(/(^| )ב(דף|פרק|סימן|סעיף|הלכה) /g, '$1$2 ')).catch(() => []); if (h && h.index > 0) return [h]; }
   return [];
 }
-async function widen(w) { // נרדפות וצורות של אותה מילה
-  const [a, r] = await Promise.all([dict.synonyms(w).catch(() => []), dict.roots(w).catch(() => [])]), f = r[0] ? await dict.forms(r[0], w, 6).catch(() => []) : [];
-  return [...new Set([w, ...f.map(([x]) => x), ...a.slice(0, 2).map(([x]) => x)])].slice(0, 8);
+const SAME = [['אשה', 'נשים', 'האשה'], ['איש', 'אנשים'], ['קטן', 'קטנים'], ['מברכים', 'מברכין', 'מברך', 'ברכה', 'ברכת'], ['קוראים', 'קורין', 'קורא', 'קריאת'], ['כזית', 'זית', 'כזיתים'], ['שיעור', 'שיעורו', 'שיעורן', 'שעור'], ['שנים', 'שנה'], ['מאימתי', 'אימתי'], ['לשאול', 'שואל', 'השואל', 'שאל', 'שאלה'], ['להחזיק', 'החזיק', 'מחזיק', 'חזקה', 'חזקת', 'חזקתו']];
+const often = async (w) => (await dict.similar(w).catch(() => null))?.count || 0;
+async function stem(w) { // "ביאוש" הוא יאוש, "בתפילין" הוא תפילין
+  if (w.length < 5 || !/^[בלהו]/.test(w)) return w; const x = w.slice(1), [a, b] = await Promise.all([often(w), often(x)]); return b > a && !SAME.some((g) => g.includes(w)) ? x : w;
 }
+async function widen(w) { // כתיב אחר וצורות נפוצות של אותה מילה
+  const same = SAME.find((g) => g.includes(w)) || [], [r] = await dict.roots(w).catch(() => []), f = r && w.length > 3 ? await dict.forms(r, w, 5).catch(() => []) : [];
+  return [...new Set([w, ...same, ...spellings(w).slice(0, 4), ...f.map(([x]) => x)])].slice(0, 9);
+}
+// מקורות היסוד קודמים לאחרונים, כי מהם התשובה ברורה וקצרה
+const CORE = /^(משנה תורה|שולחן ערוך|טור|משנה ברורה|קיצור שולחן ערוך|ערוך השולחן|חיי אדם)(,| |$)/, prior = (b) => (b.basic >= 7 ? 1.5 : CORE.test(b.title) ? 1.45 : b.basic ? 1.2 : 1);
 // החלון שבתוך קטע ארוך שיש בו הכי הרבה מענייני השאלה
 function window_(text, groups, size) {
   if (text.length <= size) return text; const at = [];
@@ -75,19 +84,27 @@ function window_(text, groups, size) {
   if (from) from = text.indexOf(' ', from) + 1; return `${from ? '… ' : ''}${text.slice(from, from + size)}${from + size < text.length ? ' …' : ''}`;
 }
 const flat = async (id, n) => bare(await line(id, n)).replace(/\s+/g, ' ').trim();
-async function gather(question, plans, strong) {
-  const mine = words(question).slice(0, 5), found = new Map(), most = strong ? 9 : 6, size = strong ? 1100 : 650;
-  const add = (hits, weight) => hits.forEach((h, i) => { const k = `${h.book.id}/${h.index}`, x = found.get(k) || { ...h, score: 0 }; x.score += weight / (8 + i); found.set(k, x); });
-  const wide = await Promise.all(mine.map(widen)), run = async (groups, weight, loose) => add((await search(groups, { limit: 24, loose, key: loose ? '' : `ai${JSON.stringify(groups)}` })).hits, weight);
-  if (wide.length) { await run(wide, 1.6); if (wide.length > 2) await run(wide, 1, true); }
-  for (const p of plans) await run(p.map((w) => [w]), 1);
-  const direct = await places(question), seen = new Set(), books = new Map(), out = [], key = [...wide, ...plans.flat().map((w) => [w])], list = [...found.values()].sort((a, b) => b.score - a.score).slice(0, 40);
-  // הדירוג הסופי: כמה מהעניינים שבשאלה באמת מופיעים בקטע
-  await Promise.all(list.map(async (h) => { h.text = await flat(h.book.id, h.index); const p = ` ${plain(h.text)} `; if (wide.length) h.score *= 1 + 2 * wide.filter((g) => g.some((w) => p.includes(w))).length / wide.length; }));
+const flatten = (t) => t.replace(/[\u0591-\u05bd\u05bf-\u05c7]/g, '');
+export async function gather(question, plans, strong) {
+  const said = SPEAK.reduce((t, [a, b]) => t.replace(a, b), question), mine = [...new Set(await Promise.all(words(said).slice(0, 7).map(stem)))].slice(0, 6), found = new Map(), most = strong ? 9 : 6, size = strong ? 1100 : 600, wide = await Promise.all(mine.map(widen));
+  const weigh = new Map(await Promise.all(mine.map(async (w) => [w, Math.max(0.4, 7 - Math.log10(1 + (await often(w))))]))), extra = [...new Set(plans.flat())].filter((w) => !wide.some((g) => g.includes(w))).slice(0, 5);
+  const groups = [...wide, ...extra.map((w) => [w])], worth = [...mine.map((w) => weigh.get(w)), ...extra.map(() => 1.2)], full = mine.reduce((n, w) => n + weigh.get(w), 0) || 1;
+  const run = async (g, core, limit = 30) => { for (const h of (await search(g, { limit, per: 8, key: `ai${core}${JSON.stringify(g)}`, allow: core ? (b) => prior(b) > 1.4 : undefined })).hits) found.set(`${h.book.id}/${h.index}`, h); };
+  if (wide.length) { await run(wide, true); await run(wide, false); }
+  const strongest = mine.map((_, i) => i).sort((a, b) => worth[b] - worth[a]).slice(0, 4); // צירופים של שתי מילים, מהנדירות שבשאלה
+  for (let i = 0; i < strongest.length; i++) for (let j = i + 1; j < strongest.length; j++) await run([wide[strongest[i]], wide[strongest[j]]], true);
+  for (const p of plans) { const g = p.map((w) => wide.find((x) => x.includes(w)) || [w]); await run(g, true, 20); await run(g, false, 12); }
+  // הציון: כמה מענייני השאלה נמצאים יחד בתוך קטע קצר אחד
+  const list = await Promise.all([...found.values()].map(async (h) => {
+    h.text = flatten(await flat(h.book.id, h.index)); const t = cut(h.text), at = groups.flatMap((g, k) => spots(t, g, false).map(([i]) => [i, k])).sort((a, b) => a[0] - b[0]); let best = 0;
+    for (let i = 0; i < at.length; i++) { const seen = new Set(); let v = 0; for (let j = i; j < at.length && at[j][0] - at[i][0] < 45; j++) if (!seen.has(at[j][1])) { seen.add(at[j][1]); v += worth[at[j][1]] * (at[j][0] - at[i][0] < 14 ? 1 : 0.7); } if (v > best) best = v; }
+    h.score = (best / full) * prior(h.book) * (t.length < 5 ? 0.3 : t.length < 200 ? 1.1 : 1); return h;
+  }));
+  const direct = await places(question), seen = new Set(), books = new Map(), out = [];
   for (const h of [...direct.map((d) => ({ ...d, page: true })), ...list.sort((a, b) => b.score - a.score)]) {
     if (out.length >= most) break; const n = books.get(h.book.id) || 0; if (n >= 3) continue;
-    let text = h.text ?? await flat(h.book.id, h.index); for (let i = h.index + 1; text.length < (h.page ? size * 2 : 260) && i < h.index + (h.page ? 14 : 3); i++) text += ` ${await flat(h.book.id, i)}`;
-    text = window_(text, key, h.page ? size * 2 : size).trim(); const k = plain(text).slice(0, 80); if (k.length < 8 || seen.has(k)) continue; seen.add(k); books.set(h.book.id, n + 1);
+    let text = h.text ?? flatten(await flat(h.book.id, h.index)); for (let i = h.index + 1; text.length < (h.page ? size * 2 : 320) && i < h.index + (h.page ? 14 : 3); i++) text += ` ${flatten(await flat(h.book.id, i))}`;
+    text = window_(text, groups, h.page ? size * 2 : size).trim(); const k = plain(text).slice(0, 80); if (k.length < 8 || seen.has(k)) continue; seen.add(k); books.set(h.book.id, n + 1);
     out.push({ id: h.book.id, type: 'text', bookId: h.book.id, bookUid: `id:${h.book.id}`, index: h.index, title: await where(h.book, h.index), text });
   }
   return out;
