@@ -2,8 +2,11 @@
 const REPO = process.env.BOOKS_REPO || 'danif6170-cell/otzaria-books';
 const API = (process.env.GITHUB_API || 'https://api.github.com') + `/repos/${REPO}`;
 const KEY = (process.env.BOOKS_KEY || '').trim();
-export class GitError extends Error { constructor(status) { super(status === 401 ? 'מפתח המאגר אינו פעיל' : status === 404 ? 'לא נמצא' : `גיטהאב ענה בשגיאה ${status}`); this.status = status; } }
+import * as disk from './disk.js'; // המהדורה שעל ההארד דיסק קוראת הכול מהכונן
+const LOCAL = !!process.env.BOOKS_DIR;
+export class GitError extends Error { constructor(status) { super(status === 401 ? 'מפתח המאגר אינו פעיל' : status === 404 ? 'לא נמצא' : status === 501 ? 'הפעולה הזאת נעשית באתר, ולא במהדורה שעל ההארד דיסק' : `גיטהאב ענה בשגיאה ${status}`); this.status = status; } }
 export async function gh(path, { method = 'GET', body, raw } = {}) {
+  if (LOCAL) throw new GitError(method === 'GET' ? 404 : 501);
   for (let i = 0; ; i++) {
     let r;
     try {
@@ -16,8 +19,9 @@ export async function gh(path, { method = 'GET', body, raw } = {}) {
     throw new GitError(r.status);
   }
 }
-export const file = async (ref, path) => Buffer.from(await (await gh(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { raw: true })).arrayBuffer());
+export const file = async (ref, path) => LOCAL ? disk.file(ref, path) : Buffer.from(await (await gh(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { raw: true })).arrayBuffer());
 export async function put(ref, path, text, message) {
+  if (LOCAL) return disk.put(ref, path, text);
   for (let i = 0; ; i++) {
     let sha;
     try { sha = (await (await gh(`/contents/${path}?ref=${ref}`)).json()).sha; } catch (e) { if (e.status !== 404) throw e; }
@@ -38,13 +42,14 @@ export function cache(max) {
 
 // קריאת קטעים מתוך קובץ גדול שבגרסה. הכתובת הזמנית של גיטהאב נשמרת לכמה דקות
 const urls = new Map();
-export async function assets(tag) { const out = [], r = await (await gh(`/releases/tags/${tag}`)).json(); for (let p = 1; ; p++) { const l = await (await gh(`/releases/${r.id}/assets?per_page=100&page=${p}`)).json(); out.push(...l); if (l.length < 100) return new Map(out.filter((a) => a.state !== 'starter').map((a) => [a.name, { id: a.id, size: a.size }])); } }
+export async function assets(tag) { if (LOCAL) return disk.assets(tag); const out = [], r = await (await gh(`/releases/tags/${tag}`)).json(); for (let p = 1; ; p++) { const l = await (await gh(`/releases/${r.id}/assets?per_page=100&page=${p}`)).json(); out.push(...l); if (l.length < 100) return new Map(out.filter((a) => a.state !== 'starter').map((a) => [a.name, { id: a.id, size: a.size }])); } }
 async function link(id, fresh) {
   const old = urls.get(id); if (old && !fresh && Date.now() < old.until) return old.url;
   const url = (async () => { const r = await fetch(`${API}/releases/assets/${id}`, { redirect: 'manual', signal: AbortSignal.timeout(30000), headers: { Authorization: `Bearer ${KEY}`, 'User-Agent': 'books-site', Accept: 'application/octet-stream' } }); await r.body?.cancel(); if (!r.headers.get('location')) throw new GitError(r.status); return r.headers.get('location'); })();
   urls.set(id, { url, until: Date.now() + 24e4 }); url.catch(() => urls.delete(id)); return url;
 }
 export async function range(id, from, length) {
+  if (LOCAL) return disk.range(id, from, length);
   for (let i = 0; ; i++) {
     try {
       const r = await fetch(await link(id, i > 0), { signal: AbortSignal.timeout(30000), headers: { Range: `bytes=${from}-${from + length - 1}` } }); if (r.status !== 206) { await r.body?.cancel(); throw new GitError(r.status); }

@@ -12,7 +12,10 @@ import * as dict from './words.js';
 import * as scans from './scans.js';
 import * as bot from './bot.js';
 import * as hebrew from './hebrew.js';
+import * as local from './local.js';
 
+// המהדורה שעל ההארד דיסק: פתוחה רק למחשב שהכונן מחובר אליו, בלי סיסמה ובלי מפתחות
+const LOCAL = !!process.env.BOOKS_DIR; if (LOCAL) Object.assign(process.env, { ADMIN_PASSWORD: randomBytes(24).toString('hex'), BOOKS_KEY: 'local' });
 const PASSWORD = (process.env.ADMIN_PASSWORD || '').trim(), DAY = 864e5;
 if (PASSWORD.length < 10 || !process.env.BOOKS_KEY) { console.error('חסרים משתנים: ADMIN_PASSWORD (לפחות 10 תווים) ו-BOOKS_KEY'); process.exit(1); }
 const SECRET = scryptSync(PASSWORD, `books|${process.env.BOOKS_KEY}`, 32); // החלפת סיסמה מנתקת את כולם
@@ -24,7 +27,9 @@ const equal = (a, b) => { const h = (x) => createHmac('sha256', SECRET).update(x
 // ---------- מי נכנס ----------
 const sign = (v) => createHmac('sha256', SECRET).update(v).digest('base64url');
 const pack = (o) => { const v = Buffer.from(JSON.stringify(o)).toString('base64url'); return `${v}.${sign(v)}`; };
+const OWNER = { r: 'admin', id: 'admin', name: 'מנהל' };
 function who(req) {
+  if (LOCAL) return OWNER;
   const c = /(?:^|; )s=([\w-]+)\.([\w-]+)/.exec(req.headers.cookie || ''); if (!c || !equal(c[2], sign(c[1]))) return null;
   const o = JSON.parse(Buffer.from(c[1], 'base64url')); return o.exp > Date.now() ? o : null;
 }
@@ -98,7 +103,7 @@ const linkFile = (id, p) => packed('links', `l/${String(id % 100).padStart(2, '0
 let personal = null;
 const uploads = new Map();
 const api = {
-  async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: bot.free() || bot.paid(), paid: bot.paid(), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
+  async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: LOCAL ? local.ready() : bot.free() || bot.paid(), local: LOCAL, paid: bot.paid(), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
   async 'POST login'(u, q, { req, res }) {
     if (!limit(`in:${ip(req)}`, 6, 9e5) || !limit('in', 300, DAY)) throw new Refuse(429, 'יותר מדי ניסיונות. נסה שוב בעוד רבע שעה');
     if (!equal(String(q.password || '').trim(), PASSWORD)) throw new Refuse(403, 'הסיסמה שגויה');
@@ -131,6 +136,7 @@ const api = {
     const r = await scans.search(full, { from, near, order, alone, not, books, key: JSON.stringify([full, near, order, alone, not, q.get('book')]) });
     return { ...r, used: full, fix, hits: r.hits.map(({ book, page, text }) => ({ id: `hb-${book}`, line: page, text: plainText(text, full) })), books: r.books.map(([b, n]) => [`hb-${b}`, n]), indexed: await scans.status() };
   },
+  async 'GET hbtext'(u, q) { const r = await scans.page(Number(q.get('book')) || 0, Number(q.get('page')) || 1); if (!r) throw new Refuse(404, 'גם הטקסט של הספר הזה אינו בהארד דיסק'); return r; },
   async 'GET complete'(u, q) { return { words: await dict.complete(String(q.get('q') || '').slice(0, 30), 14) }; },
   // כל מה שאפשר להוסיף למילה: צורות לפי שורש, נרדפות, ראשי תיבות וכתיב דומה
   async 'GET words'(u, q) {
@@ -195,12 +201,13 @@ const api = {
       if (a) { question = a.data.question; history = a.data.history || []; a.status = 'done'; undo = () => { a.status = 'ok'; }; } else { g.uses--; undo = () => { g.uses++; }; }
       pay = true; save();
     } else if (!question) throw new Refuse(400, 'לא נכתבה שאלה');
+    else if (LOCAL) { if (!local.ready()) throw new Refuse(503, 'המודל לא הורד להארד דיסק'); }
     else if (!pay && !bot.free()) throw new Refuse(503, 'גמיני החינמי אינו מחובר לאתר');
     else if (u.r === 'guest' && (!limit(`q:${u.id}`, 20, DAY) || !limit(`q:${ip(req)}`, 40, DAY))) throw new Refuse(429, 'הגעת למכסת השאלות החינמיות להיום. אפשר לבקש מהמנהל תשובה בגמיני בתשלום');
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     const signal = { aborted: false }; res.on('close', () => { signal.aborted = true; });
     const beat = setInterval(() => res.write('\n'), 15000);
-    try { const turn = await bot.ask(question, history, { guest: u.r === 'guest', pay }, (t) => res.write(`${JSON.stringify({ step: t })}\n`), signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: undefined } })}\n`); }
+    try { const step = (t) => res.write(`${JSON.stringify({ step: t })}\n`), turn = LOCAL ? await local.ask(question, history, step, signal) : await bot.ask(question, history, { guest: u.r === 'guest', pay }, step, signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: undefined } })}\n`); }
     catch (e) { undo(); if (u.r === 'guest' && pay) save(); if (!e.code) console.error('ask', e); res.write(`${JSON.stringify({ error: e.code ? e.message : 'התשובה נכשלה. נסה שוב' })}\n`); } finally { clearInterval(beat); res.end(); }
     return null;
   },
@@ -257,7 +264,7 @@ async function read(u, path, req, res) {
   if ((m = /^hb\/(\d{1,7})\/(info|\d{1,5})$/.exec(path))) {
     if (!await catalog(`hb-${m[1]}`)) throw new Refuse(404, 'הספר לא נמצא');
     try { return m[2] === 'info' ? await send(res, req, Buffer.from(JSON.stringify({ size: await hebrew.size(m[1]), part: hebrew.PART })), 'application/json; charset=utf-8', 3600) : await out(await hebrew.part(m[1], Number(m[2])), 30 * 86400); }
-    catch (e) { if (e instanceof Refuse) throw e; console.error('hb', m[1], e.message); throw new Refuse(e.status === 404 ? 404 : 502, e.status === 404 ? 'הספר הזה אינו זמין לקריאה כאן' : 'היברובוקס לא ענה. נסה שוב בעוד רגע'); }
+    catch (e) { if (e instanceof Refuse) throw e; if (LOCAL) throw new Refuse(410, 'הסריקה של הספר הזה לא הורדה להארד דיסק'); console.error('hb', m[1], e.message); throw new Refuse(e.status === 404 ? 404 : 502, e.status === 404 ? 'הספר הזה אינו זמין לקריאה כאן' : 'היברובוקס לא ענה. נסה שוב בעוד רגע'); }
   }
   if ((m = /^book\/([a-z]+-[0-9a-z]+)\/(\d+)$/.exec(path))) { if (guest && !state.open.includes(m[1])) throw new Refuse(403, 'הספר אינו פתוח לאורחים'); return out(await parts(`${m[1]}/${m[2]}/${(await lists()).web.find((w) => w.id === m[1])?.size}`, () => file(`web-${m[1]}`, `p/${m[2]}`)), 3600); }
   throw new Refuse(404, 'לא נמצא');
@@ -265,6 +272,7 @@ async function read(u, path, req, res) {
 http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('X-Robots-Tag', 'noindex');
   try {
+    if (LOCAL && !/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) throw new Refuse(403, 'הגישה מהמחשב הזה בלבד'); // אתר זר אינו יכול להתחזות
     const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname);
     if (path === '/robots.txt') { res.end('User-agent: *\nDisallow: /\n'); return; }
     if (!path.startsWith('/api/')) {
@@ -288,6 +296,6 @@ http.createServer(async (req, res) => {
     if (!e.status) console.error(req.method, req.url.split('?')[0], e); if (res.headersSent) { res.end(); return; }
     const status = e instanceof Refuse ? e.status : 502; res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: e instanceof Refuse || e.status ? e.message : 'תקלה בשרת. נסה שוב' }));
   }
-}).listen(process.env.PORT || 10000, () => console.log('אתר הספרים פועל'));
+}).on('error', (e) => { console.error('listen', e.code); process.exit(e.code === 'EADDRINUSE' ? 3 : 1); }).listen(process.env.PORT || 10000, LOCAL ? '127.0.0.1' : undefined, () => { console.log('אתר הספרים פועל'); process.send?.('up'); });
 // המילונים נטענים ברקע מיד כשהשרת מתעורר, כדי שהחיפוש הראשון לא יחכה להם
 setTimeout(async () => { for (const f of [library, dict.dictionary, scans.status]) await f().catch((e) => console.error('warm', e.message)); }, 1500);

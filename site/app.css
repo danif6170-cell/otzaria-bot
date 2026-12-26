@@ -121,3 +121,8 @@ mark.ref{background:none;color:var(--main);cursor:pointer;border-bottom:1px dott
 #navBody h3{font-size:14px;color:var(--main);margin:10px 4px 2px}.key{margin-top:8px}.key summary{cursor:pointer}.key small{color:var(--soft)}.places .pair{justify-content:flex-end;max-width:60%}.places .pair button{padding:1px 8px;font-size:14px}.letter{color:var(--main);margin:18px 0 0}
 .hit>small{color:var(--soft)}
 .hit:not(.count)>small{display:block}.gap{max-width:176px}#navTabs{flex-wrap:wrap}#navTabs button{flex:1 0 30%!important}#home.mine>input{display:block;width:100%;margin-top:10px}.wide>.pair,.wide>input{margin-bottom:10px}
+
+.scantext { max-width: 46rem; margin: 0 auto; padding: 8px 24px 48px; line-height: 1.8; font-size: 1.15rem; }
+.scantext p { margin: 0 0 .3em; } .scannote { text-align: center; padding: 12px 24px 0; }
+.scannav { display: flex; gap: 14px; justify-content: center; align-items: center; padding: 10px; }
+.local #asksBtn, .local #addBtn { display: none; }
