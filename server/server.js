@@ -126,7 +126,7 @@ const api = {
   // אותו חיפוש, בתוך כל ספרי היברובוקס
   async 'GET scans'(u, q) {
     if (u.r === 'guest' && !limit(`hbs:${u.id}`, 150, 36e5)) throw new Refuse(429, 'יותר מדי חיפושים. נסה שוב בעוד שעה');
-    const { groups: full, fix } = await wanted(q, 16); if (!full.length) return { total: 0, hits: [], books: [], used: [], fix, indexed: await scans.status() };
+    const { groups: full, fix } = await wanted(q, q.get('t') === '1' ? 16 : 8); if (!full.length) return { total: 0, hits: [], books: [], used: [], fix, indexed: await scans.status() };
     const near = apart(q), order = q.get('o') === '1', alone = q.get('x') === '1', not = without(q), books = q.get('book') ? new Set([Number(q.get('book'))]) : null, from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
     const r = await scans.search(full, { from, near, order, alone, not, books, key: JSON.stringify([full, near, order, alone, not, q.get('book')]) });
     return { ...r, used: full, fix, hits: r.hits.map(({ book, page, text }) => ({ id: `hb-${book}`, line: page, text: plainText(text, full) })), books: r.books.map(([b, n]) => [`hb-${b}`, n]), indexed: await scans.status() };

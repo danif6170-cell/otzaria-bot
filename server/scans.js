@@ -50,15 +50,16 @@ async function now(groups, { from = 0, limit = 30, near = null, order = false, a
       const mine = []; for (const [n, x] of map) { const id = p.ids[place(p, n)]; if (books && !books.has(id)) continue; sum++; counts.set(id, (counts.get(id) || 0) + 1); mine.push([x, n]); }
       mine.sort((x, y) => y[0] - x[0] || x[1] - y[1]); const per = new Map(); let k = 0; for (const [x, n] of mine) { const b = place(p, n), c = per.get(b) || 0; if (c >= (books ? 400 : 4)) continue; per.set(b, c + 1); cand.push([p, n, x - c * 0.5 - k / 1e5]); if (++k >= 400) { cutOff = true; break; } }
     };
-    for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(one));
+    const stop = Date.now() + 28000; let scanned = 0; // חיפוש כבד נעצר, ומראה את מה שנמצא עד אז
+    for (let i = 0; i < list.length && Date.now() < stop; i += 2) { const now = list.slice(i, i + 2); await Promise.all(now.map(one)); for (const p of now) scanned += p.ids.length; }
     cand.sort((x, y) => y[2] - x[2]); const end = Date.now() + 6000, good = []; let checked = 0; // הסדר הסופי נקבע לפי הטקסט: כמה קרובות המילים זו לזו
     for (; checked < Math.min(cand.length, 320) && Date.now() < end; checked += 20) await Promise.all(cand.slice(checked, checked + 20).map(async ([p, n, x]) => {
       const t = await text(p, n), spot = tightest(t, groups, alone); if (!spot || (near != null && groups.length > 1 && !close(t, groups, { near, order, alone }))) return;
       good.push([p, n, (spot[3] <= 0 && spot[2] ? 4000 : spot[3] <= 3 ? 3000 : spot[3] <= 12 ? 2000 : spot[3] <= 40 ? 1000 : 0) + x]);
     }));
-    good.sort((x, y) => y[2] - x[2]); a = { good, sum, checked: Math.min(checked, cand.length), all: checked >= cand.length && !cutOff, common: [...common].filter((w) => groups.some((g) => g[0] === w)), counts: [...counts].sort((x, y) => y[1] - x[1]).slice(0, 300) };
+    good.sort((x, y) => y[2] - x[2]); a = { good, sum, scanned, checked: Math.min(checked, cand.length), all: checked >= cand.length && !cutOff, common: [...common].filter((w) => groups.some((g) => g[0] === w)), counts: [...counts].sort((x, y) => y[1] - x[1]).slice(0, 300) };
     answers.set(key, a); if (answers.size > 25) answers.delete(answers.keys().next().value);
   }
   const some = a.good.slice(from, from + limit), hits = await Promise.all(some.map(async ([p, n]) => { const b = place(p, n); return { book: p.ids[b], page: n - p.base[b] + 1, text: tidy(await text(p, n)) }; }));
-  return { hits, more: a.good.length > from + limit, total: a.sum, shown: a.good.length, checked: a.checked, all: a.all, common: a.common, books: a.counts };
+  return { hits, more: a.good.length > from + limit, total: a.sum, scanned: a.scanned, shown: a.good.length, checked: a.checked, all: a.all, common: a.common, books: a.counts };
 }
