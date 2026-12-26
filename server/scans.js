@@ -63,3 +63,8 @@ async function now(groups, { from = 0, limit = 30, near = null, order = false, a
   const some = a.good.slice(from, from + limit), hits = await Promise.all(some.map(async ([p, n]) => { const b = place(p, n); return { book: p.ids[b], page: n - p.base[b] + 1, text: tidy(await text(p, n)) }; }));
   return { hits, more: a.good.length > from + limit, total: a.sum, scanned: a.scanned, shown: a.good.length, checked: a.checked, all: a.all, common: a.common, books: a.counts };
 }
+// עמוד אחד כטקסט, כשהסריקה עצמה אינה בהארד דיסק
+export async function page(id, n) {
+  for (const p of await ready()) { const b = p.ids.indexOf(id); if (b < 0) continue; const count = p.base[b + 1] - p.base[b], k = Math.max(1, Math.min(count, n)); return { page: k, count, text: tidy((await text(p, p.base[b] + k - 1)).replace(/\n/g, '\u0001')).replace(/\s*\u0001\s*/g, '\n') }; }
+  return null;
+}

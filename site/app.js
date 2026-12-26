@@ -37,11 +37,11 @@ $('guestForm').onsubmit = (ev) => { ev.preventDefault(); keep.set('name', $('gue
 $('adminForm').onsubmit = (ev) => { ev.preventDefault(); enter('login', { password: $('password').value, remember: $('remember').checked }, ev.target); };
 $('logout').onclick = async () => { if (waiting.size) await push(); forget(); await call('logout', { body: {} }).catch(() => {}); location.hash = ''; location.reload(); };
 async function start() {
-  const me = await call('me'); S.admin = me.role === 'admin'; S.gemini = me.gemini; S.paid = me.paid;
+  const me = await call('me'); S.admin = me.role === 'admin'; S.gemini = me.gemini; S.paid = me.paid; S.local = me.local;
   if (!me.role) { $('guestName').value = keep.get('name', ''); $('login').hidden = false; return; }
   if (S.admin) await pull(); else forget();
   S.two = keep.get('two', false); S.zoom = keep.get('zoom', 1); X.apply(); await loadMine(); await loadAsks();
-  $('login').hidden = true; $('app').hidden = false; $('askBtn').hidden = $('quick').hidden = !S.gemini; $('logoutText').textContent = S.admin ? 'יציאה' : 'כניסה אחרת';
+  $('login').hidden = true; $('app').hidden = false; $('askBtn').hidden = $('quick').hidden = !S.gemini; $('logoutText').textContent = S.admin ? 'יציאה' : 'כניסה אחרת'; $('logout').hidden = !!S.local; document.documentElement.classList.toggle('local', !!S.local);
   setInterval(() => { if (!document.hidden) loadAsks().catch(() => {}); }, 25000);
   buildShortcuts(); buildTools(); refresh(); showHome(); route();
   const part = (p, done, what) => p.then(done, (e) => { console.error(e); if (e.status !== 404) toast(`${what} לא נטענו: ${e.message}`); }).then(() => { refresh(); if (S.screen === 'home') showHome(); route(); });
@@ -89,7 +89,7 @@ $('quick').onsubmit = (ev) => { ev.preventDefault(); const q = $('quickAsk').val
 function showTalk() {
   const box = el('textarea', { placeholder: S.talk.length ? 'המשך על התשובה, או שאל שאלה חדשה' : 'מה תרצה לברר?', maxLength: 1500 }), go = el('button', { className: 'main', textContent: 'שאל', disabled: busy }), pro = !S.admin && S.paid ? el('button', { textContent: 'בקש בתשלום', title: 'השאלה תישלח לאישור המנהל, ואחרי האישור תיענה בגמיני בתשלום', disabled: busy, onclick: () => { if (box.value.trim()) sendAsk(box.value.trim(), null, true); } }) : '';
   go.onclick = () => { if (box.value.trim()) sendAsk(box.value.trim()); }; box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go.click(); } };
-  screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.admin ? [] : [el('p', { textContent: S.paid ? 'השאלות כאן בגמיני החינמי, בלי אישור. לתשובה בגמיני בתשלום נשלחת בקשה למנהל.' : 'השאלות כאן בגמיני החינמי.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go, pro), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
+  screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.local ? [el('p', { className: 'soft', textContent: 'המודל רץ על המחשב הזה, בלי אינטרנט. הוא מביא את לשון המקורות שעונים על השאלה, ועלול לטעות בבחירה. מספר ליד קטע פותח את הספר במקום.' })] : S.admin ? [] : [el('p', { textContent: S.paid ? 'השאלות כאן בגמיני החינמי, בלי אישור. לתשובה בגמיני בתשלום נשלחת בקשה למנהל.' : 'השאלות כאן בגמיני החינמי.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go, pro), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
   $('home').scrollTop = $('home').scrollHeight; box.focus();
 }
 function renderTurn(t) {
@@ -97,8 +97,9 @@ function renderTurn(t) {
   if (t.note) { n.append(el('p', { className: t.bad ? 'err' : '', textContent: t.note })); t.node = n.lastChild; if (t.retry) n.append(el('button', { textContent: 'בקש מהמנהל תשובה בתשלום', onclick: () => { const q = t.retry; S.talk = S.talk.filter((x) => x !== t); sendAsk(q, null, true); } })); return n; }
   const src = (i) => el('button', { className: 'src', textContent: i, title: t.sources[i - 1]?.title, onclick: () => { const s = t.sources[i - 1]; const b = s && byId(`t-${s.id}`); if (b) open(b, s.index); } });
   for (const p of t.paragraphs) { if (p.text) n.append(el('p', {}, p.text, ...p.sources.map(src))); for (const q of p.quotes) n.append(el('blockquote', {}, q.text, src(q.source))); }
-  if (!t.paragraphs.length) n.append(el('p', { textContent: 'לא נמצאה תשובה במקורות.' })); if (t.missing?.length) n.append(el('p', { textContent: `לא נמצא: ${t.missing.join(', ')}` }));
+  if (!t.paragraphs.length) n.append(el('p', { textContent: t.model === 'local' && t.sources.length ? 'לא נמצאה תשובה ברורה. אלה הקטעים הקרובים ביותר לשאלה:' : 'לא נמצאה תשובה במקורות.' })); if (t.missing?.length) n.append(el('p', { textContent: `לא נמצא: ${t.missing.join(', ')}` }));
   t.sources.forEach((s, i) => n.append(el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), src(i + 1))));
+  if (t.model === 'local' && t.paragraphs.length && t.near?.length) n.append(el('p', { className: 'soft', textContent: 'עוד מקורות קרובים שנמצאו:' }), ...t.near.map((s) => el('details', {}, el('summary', { textContent: s.title }), el('p', { textContent: s.text }), el('button', { textContent: 'פתח בספר', onclick: () => { const b = byId(`t-${s.id}`); if (b) open(b, s.index); } }))));
   if (t.tries?.length) n.append(el('details', {}, el('summary', { className: 'soft', textContent: 'מה נעשה בדרך' }), ...t.tries.map(([m, w, s]) => el('div', { className: 'soft', textContent: `${w}, ${s} שניות: ${m}` })))); return n;
 }
 async function sendAsk(question, approved, paid) {
@@ -193,7 +194,7 @@ function paint() {
     const r = el('div', { className: `row1 ${b.kind}${S.book && S.book.id === b.id ? ' on' : ''}`, title: [b.title, b.author, b.year, b.place, b.pages && `${b.pages} עמודים`].filter(Boolean).join('\n') });
     r.setAttribute('role', 'option'); r.style.top = `${(from + i) * ROW}px`;
     r.append(icon(b.kind === 'cat' ? 'folder' : b.kind === 'text' ? 'book' : 'pdf'), el('span', { className: 't' }, b.title, ' ', el('small', { textContent: b.kind === 'hb' ? author(b.author) : b.author || '' })));
-    if (b.kind === 'hb') r.append(takeButton(b)); if (b.kind !== 'cat') r.append(starButton(b));
+    if (b.kind === 'hb') r.append(...(S.local ? [] : [takeButton(b)])); if (b.kind !== 'cat') r.append(starButton(b));
     r.onclick = () => (b.kind === 'cat' ? pick(b.id) : open(b));
     return r;
   }));
@@ -295,7 +296,15 @@ async function open(b, at, head, words) {
     const v = S.view; if (v instanceof PdfView) v.onDraw = X.drawPage; await v.open(); if (mine !== turn) { v.close(); return; }
     const toc = await v.outline(); if (mine !== turn) return;
     X.opened(toc);
-  } catch (e) { if (mine === turn) { console.error(e); $('view').replaceChildren(el('p', { className: 'err', textContent: e.message, style: 'padding:24px' }), ...(b.kind === 'hb' ? [el('button', { className: 'outsite', textContent: 'פתח באתר היברובוקס', onclick: () => outside(b) })] : [])); } }
+  } catch (e) { if (mine === turn && e.status === 410) { await scanText(b, at || 1, words || []).catch((x) => $('view').replaceChildren(el('p', { className: 'err', textContent: `${e.message}. ${x.message}`, style: 'padding:24px' }))); return; } if (mine === turn) { console.error(e); $('view').replaceChildren(el('p', { className: 'err', textContent: e.message, style: 'padding:24px' }), ...(b.kind === 'hb' ? [el('button', { className: 'outsite', textContent: 'פתח באתר היברובוקס', onclick: () => outside(b) })] : [])); } }
+}
+// במהדורה שעל ההארד דיסק: ספר שהסריקה שלו לא הורדה נקרא בטקסט שזוהה ממנה
+async function scanText(b, n, words) {
+  const r = await call('hbtext', { query: { book: b.n, page: n } }); if (S.book?.id !== b.id) return; const go = (k) => scanText(b, k, words).catch((e) => toast(e.message));
+  const box = el('div', { className: 'scantext' }), want = [...new Set(words.flatMap((w) => plain(w).split(' ')))].filter((w) => w.length > 1); page(r.page, r.count);
+  for (const l of r.text.split('\n')) { const p = el('p'); for (const w of l.split(/(\s+)/)) { const k = plain(w); p.append(want.some((x) => k === x || (k.endsWith(x) && k.length - x.length < 4)) ? el('mark', { textContent: w }) : w); } box.append(p); }
+  $('pageNo').onchange = () => go(Number($('pageNo').value) || 1);
+  $('view').replaceChildren(el('p', { className: 'soft scannote', textContent: 'הסריקה של הספר לא הורדה להארד דיסק. זה הטקסט שזוהה ממנה, ויש בו טעויות זיהוי.' }), el('div', { className: 'scannav' }, el('button', { textContent: 'העמוד הקודם', disabled: r.page <= 1, onclick: () => go(r.page - 1) }), el('span', { textContent: `עמוד ${r.page} מתוך ${r.count}` }), el('button', { textContent: 'העמוד הבא', disabled: r.page >= r.count, onclick: () => go(r.page + 1) })), box); $('view').scrollTop = 0;
 }
 const outside = (b) => window.open(`https://hebrewbooks.org/${b.n}`, '_blank', 'noopener');
 function page(n, count) {
@@ -370,7 +379,7 @@ function buildTools() {
   if (scan) add('snip', 'סמן קטע והעתק', startSnip); if (b && !b.lock) add('print', 'הדפס', openPrint); line();
   if (b) { add('mark', 'סימניה במקום הזה', X.bookmark); add('note', 'הוסף הערה', () => (scan ? X.area('note') : X.note())); if (!b.lock) add('light', 'הדגש', () => X.area('light')); line(); add('star', on ? 'הסר מהמועדפים' : 'הוסף למועדפים', () => star(b), null, on ? 'star-on' : 'star'); add('tolist', 'שמור לרשימה', X.toList); add('info', 'פרטי הספר', X.details); add('share', 'שתף קישור למקום הזה', X.share); add('window', 'פתח בחלון חדש', () => window.open(location.href.split('#')[0] + `#${b.id}/${pdf()?.want || S.view?.at || 0}`, '_blank', 'width=1000,height=800')); }
   if (scan) { line(); add('down', 'הורד למחשב', download); }
-  if (b?.kind === 'hb') { if (!wait) { add('take', S.admin ? 'קח למאגר שלי' : 'בקש להוסיף למאגר', () => take(b)); add('ocr', S.admin ? 'קח למאגר עם זיהוי טקסט' : 'בקש להוסיף עם זיהוי טקסט', () => take(b, true)); } add('site', 'פתח באתר היברובוקס', () => outside(b), null, 'out'); }
+  if (b?.kind === 'hb') { if (!wait && !S.local) { add('take', S.admin ? 'קח למאגר שלי' : 'בקש להוסיף למאגר', () => take(b)); add('ocr', S.admin ? 'קח למאגר עם זיהוי טקסט' : 'בקש להוסיף עם זיהוי טקסט', () => take(b, true)); } add('site', 'פתח באתר היברובוקס', () => outside(b), null, 'out'); }
   if (mine) { if (web?.text === '0') add('ocr', 'זהה את הטקסט בספר', () => send({ action: 'ocr', id: b.id, title: b.title, ocr: true }, 'זיהוי הטקסט התחיל. בספר גדול זה יכול לקחת שעה ויותר.')); if (S.admin) add('open', b.open ? 'סגור לאורחים' : 'פתח לאורחים', share, !!b.open); add('trash', 'מחק מהמאגר', erase); }
   $('tools').replaceChildren(...out);
 }

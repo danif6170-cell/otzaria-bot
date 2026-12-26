@@ -3,10 +3,12 @@ import { open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cache } from './github.js';
+import * as disk from './disk.js';
 export const PART = 512 * 1024;
 const SOURCE = process.env.HB_SOURCE || 'https://files.hebrewbooksoffline.dpdns.org/HebrewBooks/books', MAX = 700e6;
 const parts = cache(60e6), sizes = new Map(), local = new Map();
 async function load(n, i) {
+  if (disk.DIR) { const path = disk.scan(Number(n)), have = await disk.size(path); if (have > 0) { sizes.set(n, have); return disk.read(path, i * PART, Math.min(PART, have - i * PART)); } }
   const r = await fetch(`${SOURCE}/${n}.pdf`, { headers: { 'x-app-key': 'otzariatokendownload', 'User-Agent': 'otzaria-private', Range: `bytes=${i * PART}-${(i + 1) * PART - 1}` }, signal: AbortSignal.timeout(180000) });
   if (r.status === 206) {
     const total = Number(/\/(\d+)$/.exec(r.headers.get('content-range') || '')?.[1]), d = Buffer.from(await r.arrayBuffer()); if (!total || (!i && !d.subarray(0, 1024).includes('%PDF'))) throw new Error('לא התקבל ספר');
