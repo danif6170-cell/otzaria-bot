@@ -1,0 +1,24 @@
+name: מבחן מודלים
+on: {push: {branches: [model-test]}}
+permissions: {contents: read}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {n: gemma-e2b, r: 'unsloth/gemma-4-E2B-it-GGUF,ggml-org/gemma-4-E2B-it-GGUF', p: 'Q4_K_M|Q4_0'}
+          - {n: gemma-e4b, r: 'unsloth/gemma-4-E4B-it-GGUF,ggml-org/gemma-4-E4B-it-GGUF', p: 'Q4_K_M|Q4_0'}
+          - {n: gemma-12b, r: 'unsloth/gemma-4-12B-it-GGUF,unsloth/gemma-4-12b-it-GGUF,ggml-org/gemma-4-12B-it-GGUF', p: 'Q4_K_M|Q4_0'}
+          - {n: qwen-4b, r: 'unsloth/Qwen3.5-4B-GGUF', p: 'Q4_K_M'}
+          - {n: qwen-9b, r: 'unsloth/Qwen3.5-9B-GGUF', p: 'Q4_K_M'}
+          - {n: dicta-1.7b, r: 'dicta-il/DictaLM-3.0-1.7B-Instruct-GGUF,dicta-il/DictaLM-3.0-1.7B-Thinking-GGUF', p: 'Q8_0|Q4_K_M'}
+          - {n: dicta-12b, r: 'dicta-il/DictaLM-3.0-Nemotron-12B-Instruct-GGUF,dicta-il/DictaLM-3.0-12B-Instruct-GGUF', p: 'Q4_K_M'}
+          - {n: gemma-26b, r: 'unsloth/gemma-4-26B-A4B-it-GGUF', p: 'Q3_K_M|IQ3|Q2_K'}
+    name: ${{ matrix.n }}
+    env: {GH_TOKEN: '${{ github.token }}'}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -u modeltest/run.py '${{ matrix.r }}' '${{ matrix.p }}'
