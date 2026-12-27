@@ -521,7 +521,7 @@
         const hebrew = (t) => (t.match(/[א-ת]/g) || []).length > (t.match(/[a-z]/gi) || []).length * 2;
         let told = items.filter((x) => (x.kind === 'main' || x.kind === 'new') && hebrew(whole(x.says))).sort((a, b) => (a.kind !== 'main') - (b.kind !== 'main') || a.n - b.n);
         // משפט שנדבקו בו אותיות לועזיות נחתך לפני המקום הפגום
-        for (const x of told) x.says = whole(x.says).split(/(?<=[.?!])\s+/).map((t) => { const at = t.search(/[א-ת]*[a-z\u0400-\u052f\u0600-\u06ff]/i); if (at < 0) return t; const c = t.lastIndexOf(',', at); return c > 25 ? t.slice(0, c) + '.' : ''; }).map((t, i, l) => (i === 1 && !l[0] ? (sources[x.n - 1].reference || '').split(',')[0] + ': ' + t : t)).filter(Boolean).join(' ');
+        for (const x of told) x.says = whole(x.says).replace(/(^|[^א-ת])([ובלמשכ]?)יהוה(?![א-ת])/g, '$1$2ה׳').split(/(?<=[.?!])\s+/).map((t) => { const at = t.search(/[א-ת]*(?![\u0590-\u05ff\ufb1d-\ufb4f])\p{L}/u); if (at < 0) return t; const c = t.lastIndexOf(',', at); return c > 25 ? t.slice(0, c) + '.' : ''; }).map((t, i, l) => (i === 1 && !l[0] ? (sources[x.n - 1].reference || '').split(',')[0] + ': ' + t : t)).filter(Boolean).join(' ');
         told = told.filter((x) => x.says);
         // מקורות שרק חוזרים על לשון המאמר מצטרפים לפסקה אחת, וכל השאר מקבלים פסקה משלהם
         const words = (t) => normalize(t).split(/[^א-ת]+/).filter((w) => w.length > 2), same = [], base = told[0] && told[0].kind === 'main' ? new Set(words(told[0].says)) : null;
@@ -532,7 +532,7 @@
         if (told.length > 2) try {
           onStep('מסדר ' + told.length + ' מקורות לפי הטעמים');
           const r = await generate(cfg, MERGE_RULES, [{ role: 'user', parts: [{ text: 'השאלה: ' + marks(question) + '\n\n' + told.map((x, i) => '[' + (i + 1) + '] ' + marks(sources[x.n - 1].reference || '') + ': ' + whole(x.says)).join('\n') }] }], MERGE_SCHEMA, signal, 'plan');
-          const drop = new Set((r.drop || []).length < told.length / 2 ? r.drop : []), left = new Set(told.map((_, i) => i + 1).filter((i) => !drop.has(i))); paragraphs = [];
+          const drop = new Set((r.drop || []).length <= told.length * 0.1 ? r.drop : []), left = new Set(told.map((_, i) => i + 1).filter((i) => !drop.has(i))); paragraphs = [];
           for (const g of r.groups || []) { const ids = [...new Set(g.items || [])].filter((i) => left.has(i)); ids.forEach((i, k) => { left.delete(i); paragraphs.push(one(told[i - 1], k ? '' : g.title)); }); }
           [...left].forEach((i, k) => paragraphs.push(one(told[i - 1], k ? '' : 'עוד בעניין')));
           also.push(...[...drop].filter((i) => told[i - 1]).map((i) => told[i - 1].n));
