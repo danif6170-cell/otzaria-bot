@@ -520,6 +520,13 @@
         steps.push({ kind: 'read', label: 'נקראו ' + items.length + ' מתוך ' + sources.length + (left1.length ? ' (' + left1.length + ' בסיבוב שני)' : '') + ': עונים ' + (count('main') + count('new')) + ', מביאים ' + count('cites') + ', נושא אחר ' + count('other') });
         const hebrew = (t) => (t.match(/[א-ת]/g) || []).length > (t.match(/[a-z]/gi) || []).length * 2;
         let told = items.filter((x) => (x.kind === 'main' || x.kind === 'new') && hebrew(whole(x.says))).sort((a, b) => (a.kind !== 'main') - (b.kind !== 'main') || a.n - b.n);
+        // משפט שנדבקו בו אותיות לועזיות נחתך לפני המקום הפגום
+        for (const x of told) x.says = whole(x.says).split(/(?<=[.?!])\s+/).map((t) => { const at = t.search(/[א-ת]*[a-z\u0400-\u052f\u0600-\u06ff]/i); if (at < 0) return t; const c = t.lastIndexOf(',', at); return c > 25 ? t.slice(0, c) + '.' : ''; }).map((t, i, l) => (i === 1 && !l[0] ? (sources[x.n - 1].reference || '').split(',')[0] + ': ' + t : t)).filter(Boolean).join(' ');
+        told = told.filter((x) => x.says);
+        // מקורות שרק חוזרים על לשון המאמר מצטרפים לפסקה אחת, וכל השאר מקבלים פסקה משלהם
+        const words = (t) => normalize(t).split(/[^א-ת]+/).filter((w) => w.length > 2), same = [], base = told[0] && told[0].kind === 'main' ? new Set(words(told[0].says)) : null;
+        const plainWord = /^(ו?מביא(ה|ים|ות)?|מובא(ת|ים)?|ב?ספר|ב?שם|מאמר|דברי|את|ולכן|לפיכך|ולפיכך|שאמר|אומר(ים)?|האומר|משנת|מסכת|במסכת|המלמדת|פסוק|הפסוק|סוף|רבי|פי|הוא|כי)$/;
+        if (base) told = told.filter((x, i) => { if (!i) return true; const name = new Set(words(sources[x.n - 1].reference || '')), w = words(x.says), extra = w.filter((y) => !base.has(y) && !name.has(y) && !name.has(y.slice(1)) && !base.has(y.slice(1)) && !plainWord.test(y)); if (extra.length > 2) return true; same.push(x.n); return false; });
         const also = items.filter((x) => x.kind === 'cites').map((x) => x.n), one = (x, title) => Object.assign({ part: true, text: x.says, sources: [x.n], quotes: x.quote ? [{ source: x.n, text: x.quote }] : [] }, title ? { title } : {});
         let paragraphs = null;
         if (told.length > 2) try {
@@ -531,6 +538,7 @@
           also.push(...[...drop].filter((i) => told[i - 1]).map((i) => told[i - 1].n));
         } catch (e) { if (e.code === 'aborted') throw e; paragraphs = null; }
         paragraphs = paragraphs || told.map((x) => one(x));
+        if (same.length) { const p = paragraphs.find((x) => x.sources[0] === told[0].n); if (p) { p.sources.push(...same); p.text += ' המאמר מובא גם ב־' + same.length + ' מקורות נוספים.'; } else also.push(...same); }
         return { found: paragraphs.length > 0, paragraphs, also, near: also.slice(0, 4), missing: [], moreRefs: [], moreSearches: [], model };
       };
       const respond = async () => {
