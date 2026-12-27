@@ -474,7 +474,7 @@
           + (h.sources.length ? '\n(המקורות שהובאו: ' + h.sources.map((s) => s.title).join('; ') + ')' : '') }] },
       ]);
       onStep('מתכנן את החיפוש');
-      const raw = await generate(cfg, PLAN_PROMPT + (gather ? '\n\n' + WIDE_PLAN : '') + (reply ? '\n' + REPLY_PLAN : ''), [...past, { role: 'user', parts: [{ text: question + (more ? '\n\nכבר נעשו החיפושים האלה, והמשתמש מבקש עוד חומר. תכנן חיפושים אחרים: זוויות אחרות, לשונות אחרות וספרים אחרים.\n' + more.did.join('; ') : '') }] }], PLAN_SCHEMA, signal, 'plan');
+      const raw = await generate(cfg, PLAN_PROMPT + (gather ? '\n\n' + WIDE_PLAN : '') + (reply ? '\n' + REPLY_PLAN : ''), [...past, { role: 'user', parts: [{ text: question + (more ? '\n\nכבר נעשו החיפושים האלה, והמשתמש מבקש עוד חומר. תכנן חיפושים אחרים: זוויות אחרות, לשונות אחרות וספרים אחרים.\n' + more.did.join('; ') : '') }] }], gather && !reply ? Object.assign({}, PLAN_SCHEMA, { properties: Object.assign({}, PLAN_SCHEMA.properties, { searches: Object.assign({}, PLAN_SCHEMA.properties.searches, { minItems: 8 }) }) }) : PLAN_SCHEMA, signal, 'plan');
       const plan = cleanPlan(raw.refs, raw.searches, eras, !!gather);
       const bring = async (p, have) => {
         if (!gather) return collect(p, eras, have, limit, signal, onStep, steps);
