@@ -1,0 +1,18 @@
+name: בדיקת ההארד דיסק בווינדוס
+on: {push: {branches: [drive-ci]}}
+permissions: {contents: read}
+jobs:
+  t:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d = "$env:RUNNER_TEMP\כונן בדיקה\ספרי אוצריא"; New-Item -ItemType Directory -Force "$d\engine", "$d\app", shots | Out-Null
+          Copy-Item (Get-Command node).Source "$d\engine\node.exe"; Copy-Item -Recurse server, site, bot "$d\app"
+          [IO.File]::WriteAllText("$d\פתיחת הספרים.bat", "@echo off`r`ncd /d `"%~dp0`"`r`nstart `"`" /min powershell -NoProfile -WindowStyle Hidden -Command `"& .\engine\node.exe .\app\server\open.mjs`"`r`n", [Text.Encoding]::ASCII)
+          $env:UPDATE_API = $env:UPDATE_RAW = 'http://localhost:8311'; Start-Process node t/fake.mjs -NoNewWindow; Start-Sleep 2; node t/test.mjs $d; if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: shots, path: shots}
