@@ -1,7 +1,7 @@
 // הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
 (function (root) {
   'use strict';
-  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, PART_RULES, EACH_RULES, MERGE_RULES, MORE_RULES } = root.BotSettings;
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, EACH_RULES, MERGE_RULES, MORE_RULES } = root.BotSettings;
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -130,7 +130,8 @@
   WIDE_SCHEMA.properties.also = { type: 'ARRAY', items: { type: 'INTEGER' } };
   WIDE_SCHEMA.required.push('also');
 
-  const MERGE_SCHEMA = { type: 'OBJECT', properties: { groups: { type: 'ARRAY', items: { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['items'] } } }, required: ['groups'] };
+  const EACH_SCHEMA = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { n: { type: 'INTEGER' }, kind: { type: 'STRING', enum: ['main', 'new', 'cites', 'other'] }, says: { type: 'STRING' }, quote: { type: 'STRING' } }, required: ['n', 'kind', 'says', 'quote'], propertyOrdering: ['n', 'kind', 'says', 'quote'] } } }, required: ['items'] };
+  const MERGE_SCHEMA = { type: 'OBJECT', properties: { groups: { type: 'ARRAY', items: { type: 'OBJECT', properties: { title: { type: 'STRING' }, items: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['title', 'items'] } }, drop: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['groups', 'drop'] };
 
   const REPLY_PLAN = `
 הודעת המשתמש היא תגובה לתשובה האחרונה שלך, חלק משיחה עליה. הבן אותה לפי השיחה: "זה", "שם", "מה שאמרת" מתייחסים למה שנאמר.
@@ -451,7 +452,7 @@
         }
         const ids = [...new Set([...(p.sources || []).filter((n) => sources[n - 1]), ...quotes.map((q) => q.source)])];
         if (!ids.length) { removed++; continue; } // אין טענה בלי מקור
-        paragraphs.push(Object.assign({ text: p.title ? whole(p.text) : String(p.text || '').trim(), sources: ids, quotes }, p.title ? { title: tidy(p.title).slice(0, 90) } : {}));
+        paragraphs.push(Object.assign({ text: p.title || p.part ? whole(p.text) : String(p.text || '').trim(), sources: ids, quotes }, p.title ? { title: tidy(p.title).slice(0, 90) } : {}));
       }
       return { paragraphs, removed };
     }
@@ -497,43 +498,37 @@
           [...past, { role: 'user', parts: [{ text: 'השאלה: ' + marks(question) + '\n\nחיפושים שכבר נעשו: ' + (did || 'אין') + '\n\nהמקורות:\n' + (block || 'לא נמצא אף קטע.') }] }],
           gather ? WIDE_SCHEMA : ANSWER_SCHEMA, signal, job);
       };
-      // הרבה מקורות: כל חלק נקרא לבדו ובעיון, במקביל, ואחר כך הפסקאות מסודרות והכפילויות מאוחדות
-      const inParts = async () => {
-        const n = Math.ceil(sources.length / 28), size = Math.ceil(sources.length / n), jobs = []; let done = 0, last = null;
+      // הרבה מקורות: כל מקור נקרא לבדו ונשאל מה הוא אומר על השאלה, ואחר כך הדברים מסודרים לפי רעיונות
+      const readAll = async () => {
+        const n = Math.ceil(sources.length / 20), size = Math.ceil(sources.length / n), jobs = []; let done = 0, last = null;
         for (let k = 0; k < n; k++) {
-          const from = k * size;
-          const read = async (list, note) => { // list: מספרי המקורות. התשובה חוזרת עם המספרים הכלליים
-            const a = await write(list.map((i) => sources[i]), 'part', PART_RULES + '\nזה חלק ' + (k + 1) + ' מתוך ' + n + '.' + (note || ''));
-            const up = (l) => [...new Set(l || [])].filter((x) => x >= 1 && x <= list.length).map((x) => list[x - 1] + 1);
-            return Object.assign(a, { also: up(a.also), near: up(a.near), paragraphs: (a.found ? a.paragraphs || [] : []).map((p) => Object.assign(p, { sources: up(p.sources), quotes: (p.quotes || []).filter((q) => q.source >= 1 && q.source <= list.length).map((q) => ({ source: list[q.source - 1] + 1, text: q.text })) })) });
-          };
-          jobs.push(read(sources.slice(from, from + size).map((_, i) => i + from)).then(async (a) => {
-            // המודל סימן מקורות ששייכים לשאלה ולא כתב עליהם: הם נקראים שוב, אחד אחד
-            const told = new Set(a.paragraphs.flatMap((p) => p.sources)), left = a.also.filter((x) => !told.has(x));
-            if (told.size < 9 && left.length > 3) try {
-              const b = await read(left.slice(0, 14).map((x) => x - 1), '\n' + EACH_RULES);
-              a.paragraphs = a.paragraphs.concat(b.paragraphs); if (b.paragraphs.length) a.also = b.also.concat(a.also.filter((x) => left.indexOf(x) >= 14)); // מה שנפסל בקריאה השנייה יורד מהרשימה
-            } catch (e) { if (['aborted', 'key'].includes(e.code)) throw e; }
-            return a;
-          }).catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; last = e; return null; }).then((a) => { onStep('קורא וכותב: ' + (++done) + ' מתוך ' + n + ' חלקים'); return a; }));
+          const from = k * size, part = sources.slice(from, from + size);
+          const text = 'השאלה: ' + marks(question) + '\n\nהקטעים:\n' + marks(part.map((s, i) => '[' + (i + 1) + '] ' + (s.reference || s.book) + '\n' + s.text).join('\n\n'));
+          jobs.push(generate(cfg, EACH_RULES + (more ? '\n' + MORE_RULES + '\n' + more.said : ''), [{ role: 'user', parts: [{ text }] }], EACH_SCHEMA, signal, 'part')
+            .then((a) => ({ model: a.model, items: (a.items || []).filter((x) => part[x.n - 1]).map((x) => Object.assign(x, { n: x.n + from })) }))
+            .catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; last = e; return null; })
+            .then((a) => { onStep('קורא את המקורות אחד אחד (' + Math.min(sources.length, ++done * size) + ' מתוך ' + sources.length + ')'); return a; }));
         }
         const got = (await Promise.all(jobs)).filter(Boolean); if (!got.length) throw last;
-        let list = got.flatMap((a) => a.paragraphs);
-        if (list.length > 3) try {
-          onStep('מסדר את התשובה ומאחד כפילויות');
-          const r = await generate(cfg, MERGE_RULES, [{ role: 'user', parts: [{ text: 'השאלה: ' + question + '\n\n' + list.map((p, i) => '[' + (i + 1) + '] ' + (p.title || '') + ': ' + p.text).join('\n') }] }], MERGE_SCHEMA, signal, 'plan');
-          const left = new Set(list.keys()), out = [];
-          for (const g of r.groups || []) {
-            const ids = (g.items || []).map((x) => x - 1).filter((x) => left.has(x)); if (!ids.length) continue; ids.forEach((x) => left.delete(x));
-            const all = ids.map((x) => list[x]); out.push(Object.assign({}, all[0], { sources: [...new Set(all.flatMap((p) => p.sources))], quotes: all.flatMap((p) => p.quotes).slice(0, 4) }));
-          }
-          list = out.concat([...left].map((x) => list[x]));
-        } catch (e) { if (e.code === 'aborted') throw e; }
-        return { found: list.length > 0, paragraphs: list, also: got.flatMap((a) => a.also), near: got.flatMap((a) => a.near).slice(0, 4), missing: [], moreRefs: got[0].moreRefs, moreSearches: got[0].moreSearches, model: got[0].model };
+        const seenN = new Set(), all = got.flatMap((a) => a.items).filter((x) => !seenN.has(x.n) && seenN.add(x.n));
+        const hebrew = (t) => (t.match(/[א-ת]/g) || []).length > (t.match(/[a-z]/gi) || []).length * 2;
+        let told = all.filter((x) => (x.kind === 'main' || x.kind === 'new') && hebrew(whole(x.says))).sort((a, b) => (a.kind !== 'main') - (b.kind !== 'main') || a.n - b.n);
+        const also = all.filter((x) => x.kind === 'cites').map((x) => x.n), one = (x, title) => Object.assign({ part: true, text: x.says, sources: [x.n], quotes: x.quote ? [{ source: x.n, text: x.quote }] : [] }, title ? { title } : {});
+        let paragraphs = null;
+        if (told.length > 2) try {
+          onStep('מסדר ' + told.length + ' מקורות לפי הטעמים');
+          const r = await generate(cfg, MERGE_RULES, [{ role: 'user', parts: [{ text: 'השאלה: ' + marks(question) + '\n\n' + told.map((x, i) => '[' + (i + 1) + '] ' + marks(sources[x.n - 1].reference || '') + ': ' + whole(x.says)).join('\n') }] }], MERGE_SCHEMA, signal, 'plan');
+          const drop = new Set((r.drop || []).length < told.length / 2 ? r.drop : []), left = new Set(told.map((_, i) => i + 1).filter((i) => !drop.has(i))); paragraphs = [];
+          for (const g of r.groups || []) { const ids = [...new Set(g.items || [])].filter((i) => left.has(i)); ids.forEach((i, k) => { left.delete(i); paragraphs.push(one(told[i - 1], k ? '' : g.title)); }); }
+          [...left].forEach((i, k) => paragraphs.push(one(told[i - 1], k ? '' : 'עוד בעניין')));
+          also.push(...[...drop].filter((i) => told[i - 1]).map((i) => told[i - 1].n));
+        } catch (e) { if (e.code === 'aborted') throw e; paragraphs = null; }
+        paragraphs = paragraphs || told.map((x) => one(x));
+        return { found: paragraphs.length > 0, paragraphs, also, near: also.slice(0, 4), missing: [], moreRefs: [], moreSearches: [], model: got[0].model };
       };
       const respond = async () => {
         onStep(sources.length ? 'קורא ' + sources.length + ' מקורות וכותב תשובה' : 'מנסח חיפוש אחר');
-        answer = gather && !reply && sources.length > 40 ? await inParts() : await write(sources, gather ? 'part' : 'answer');
+        answer = gather && !reply && sources.length > 40 ? await readAll() : await write(sources, gather ? 'part' : 'answer');
         if (!sources.length) answer.found = false;
       };
       // שאלת המשך: קודם מנסים לענות מהמקורות שכבר נמצאו.
