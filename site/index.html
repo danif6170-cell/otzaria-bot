@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <title>הספרים שלי</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="app.css">
@@ -57,10 +57,11 @@
       <div id="bar">
         <button id="navBtn" class="icon" title="חלונית ניווט" aria-label="חלונית ניווט"><svg aria-hidden="true"><use href="icons.svg#nav"/></svg></button><strong id="bookTitle"></strong>
         <span id="pager"><button id="prev" class="icon" title="הקודם" aria-label="הקודם"><svg><use href="icons.svg#right"/></svg></button><input id="pageNo" inputmode="numeric" aria-label="עמוד"><span id="pageCount"></span><button id="next" class="icon" title="הבא" aria-label="הבא"><svg><use href="icons.svg#left"/></svg></button></span>
-        <form id="findForm" role="search"><svg aria-hidden="true"><use href="icons.svg#search"/></svg><input id="find" type="search" placeholder="חפש בתוכן הספר" aria-label="חפש בתוכן הספר" autocomplete="off"><span id="findStatus" role="status"></span><div id="scope" class="pair" hidden><button type="button" data-v="all" aria-pressed="true">בכל הספר</button><button type="button" data-v="here" aria-pressed="false">רק במקום הזה</button></div></form>
+        <form id="findForm" role="search"><svg aria-hidden="true"><use href="icons.svg#search"/></svg><input id="find" type="search" placeholder="חפש בתוכן הספר" aria-label="חפש בתוכן הספר" autocomplete="off"><span id="findStatus" role="status"></span><div id="scope" class="pair" hidden><button type="button" data-v="all" aria-pressed="true">בכל הספר</button><button type="button" data-v="here" aria-pressed="false">רק במקום הזה</button><span class="range">מעמוד <input id="findFrom" inputmode="numeric" aria-label="מעמוד"> עד <input id="findTo" inputmode="numeric" aria-label="עד עמוד"></span></div></form>
       </div>
       <div id="stage"><div id="tools" role="toolbar" aria-orientation="vertical" aria-label="כלים"></div><aside id="side" hidden><header><strong id="sideTitle"></strong><button id="sideOpen" class="icon" title="פתח בלשונית" aria-label="פתח בלשונית"><svg aria-hidden="true"><use href="icons.svg#window"/></svg></button><button id="sideClose" class="icon" title="סגור" aria-label="סגור"><svg aria-hidden="true"><use href="icons.svg#x"/></svg></button></header><div id="sideBody" tabindex="0"></div></aside><div id="view" tabindex="0"></div><aside id="nav"><div id="navTabs"></div><input id="navFilter" type="search" autocomplete="off" aria-label="סינון"><div id="navBody"></div></aside></div>
     </section>
+    <section id="second" hidden><header><strong>הספר השני</strong><button id="secondClose" class="icon" title="סגור את הספר השני" aria-label="סגור את הספר השני"><svg aria-hidden="true"><use href="icons.svg#x"/></svg></button></header></section>
   </main>
 </div>
 <dialog id="snip"><div class="cols"><div><h2>תמונה</h2><div class="pane"><img id="snipImg" alt="הקטע שסומן"></div><div class="row"><button id="copyImg">העתק תמונה</button><button id="saveImg">שמור תמונה</button></div></div><div><h2>הטקסט שזוהה</h2><textarea id="snipText" class="pane"></textarea><div class="row"><button id="copyText">העתק טקסט</button><button id="searchText">חפש ספר בשם הזה</button></div></div></div><p id="snipStatus" role="status"></p><button class="close" aria-label="סגור">סגור</button></dialog>
@@ -68,6 +69,7 @@
 <dialog id="printBox"><form id="printForm"><h2>הדפסה</h2><p id="printBook"></p><div class="cols" id="printPages"><label>מעמוד<input id="printFrom" type="number" min="1"></label><label>עד עמוד<input id="printTo" type="number" min="1"></label></div><div class="cols" id="printHeads"><label>מ<select id="headFrom"></select></label><label>עד<select id="headTo"></select></label></div><p id="printStatus" role="status"></p><div class="row"><button class="main">הדפס</button><button type="button" class="close">ביטול</button></div></form></dialog>
 <dialog id="noteBox"><form id="noteForm"><h2>הערה</h2><p id="noteAt" class="soft"></p><blockquote id="noteQuote"></blockquote><textarea id="noteText" rows="6" maxlength="8000" aria-label="ההערה"></textarea><div id="noteColors" class="pair"></div><div class="row"><button class="main">שמור</button><button type="button" class="close">ביטול</button><button type="button" id="noteDel">מחק</button></div></form></dialog>
 <dialog id="pop"><h2 id="popTitle"></h2><div id="popBody"></div><div class="row"><button class="close">סגור</button></div></dialog>
+<dialog id="update"><h2 id="updateTitle">עדכון</h2><div id="updateBody"></div><div class="row"><button id="updateGo" class="main">התקן עדכון</button><button id="updateNo" type="button">סגור</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <div id="paper"></div>
 <script type="module" src="app.js"></script>

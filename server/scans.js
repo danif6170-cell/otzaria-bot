@@ -68,3 +68,15 @@ export async function page(id, n) {
   for (const p of await ready()) { const b = p.ids.indexOf(id); if (b < 0) continue; const count = p.base[b + 1] - p.base[b], k = Math.max(1, Math.min(count, n)); return { page: k, count, text: tidy((await text(p, p.base[b] + k - 1)).replace(/\n/g, '\u0001')).replace(/\s*\u0001\s*/g, '\n') }; }
   return null;
 }
+// חיפוש בתוך ספר סרוק אחד: כל העמודים, מהטקסט שבמאגר, בלי להוריד את הסריקה. כל שאלה היא רשימת מילים, או צירוף מדויק
+export async function inside(id, asks, from = 1, to = Infinity) {
+  for (const p of await ready()) {
+    const b = p.ids.indexOf(id); if (b < 0) continue; const count = p.base[b + 1] - p.base[b], out = []; let letters = 0; to = Math.min(to, count); from = Math.max(1, from);
+    for (let k = Math.floor((from - 1) / p.block) * p.block; k < to; k += p.block * 6) {
+      const list = Array.from({ length: Math.min(p.block * 6, count - k) }, (_, i) => k + i), first = list.filter((n) => n % p.block === 0); await Promise.all(first.map((n) => text(p, p.base[b] + n)));
+      for (const n of list) { if (n + 1 < from || n + 1 > to) continue; const t = await text(p, p.base[b] + n), x = plain(t); if (/[א-ת]{2}/.test(x)) letters++; if (asks.some((a) => (typeof a === 'string' ? x.includes(a) : a.every((w) => x.includes(w))))) out.push({ n: n + 1, text: tidy(t) }); }
+    }
+    return { count, letters, hits: out };
+  }
+  return null;
+}

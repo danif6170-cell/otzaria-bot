@@ -126,3 +126,12 @@ mark.ref{background:none;color:var(--main);cursor:pointer;border-bottom:1px dott
 .scantext p { margin: 0 0 .3em; } .scannote { text-align: center; padding: 12px 24px 0; }
 .scannav { display: flex; gap: 14px; justify-content: center; align-items: center; padding: 10px; }
 .local #asksBtn, .local #addBtn { display: none; }
+
+#ctx{position:fixed;z-index:60;min-width:215px;max-width:330px;max-height:calc(100vh - 12px);overflow-y:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 8px 28px #0004}
+#ctx button{display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:7px;background:none;text-align:right;padding:5px 9px;font-size:14.5px}#ctx button:hover,#ctx button:focus{background:var(--pick);outline:0}#ctx svg{width:18px;height:18px;flex:none;color:var(--main)}#ctx span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#ctx hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+.tens{display:grid;grid-template-columns:repeat(10,1fr);gap:1px;direction:ltr}.tens button{border:0;border-radius:4px;padding:3px 0;font-size:11.5px;text-align:center;min-width:0}.tens button:hover{background:var(--hover)}.tens .on{background:var(--main);color:var(--on)}
+#second{flex:1;min-width:0;display:flex;flex-direction:column;border-right:3px solid var(--line)}#second[hidden]{display:none}#second header{display:flex;align-items:center;background:var(--bar);padding:2px 12px;height:30px}#second strong{flex:1;font-size:14px}#second iframe{flex:1;border:0;width:100%}
+.pairs #reader,.pairs #home{flex:1 1 0}.pairs #nav{width:180px}
+.second #app,.second #app.nolist{grid-template:"tabs" 34px "main" minmax(0,1fr)/minmax(0,1fr)!important}.second #strip,.second #rail,.second #quick,.second #deep{display:none!important}.second #panel{display:flex!important;grid-area:main;position:static;z-index:9;border:0}.second .reads #panel{display:none!important}.second #home{visibility:hidden}.second #nav{width:170px}
+#scope .range{display:flex;align-items:center;gap:6px;width:100%;margin-top:6px;font-size:14px}#scope .range[hidden]{display:none}#scope .range input{width:62px;padding:2px 6px}
+#update{width:460px}#update p{margin:0 0 10px}#update progress{width:100%;height:18px;accent-color:var(--main)}#update li{margin:6px 0}#update ul{padding-inline-start:20px;margin:6px 0 12px}

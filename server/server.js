@@ -13,6 +13,7 @@ import * as scans from './scans.js';
 import * as bot from './bot.js';
 import * as hebrew from './hebrew.js';
 import * as local from './local.js';
+import * as update from './update.js';
 
 // המהדורה שעל ההארד דיסק: פתוחה רק למחשב שהכונן מחובר אליו, בלי סיסמה ובלי מפתחות
 const LOCAL = !!process.env.BOOKS_DIR; if (LOCAL) Object.assign(process.env, { ADMIN_PASSWORD: randomBytes(24).toString('hex'), BOOKS_KEY: 'local' });
@@ -103,6 +104,8 @@ const linkFile = (id, p) => packed('links', `l/${String(id % 100).padStart(2, '0
 let personal = null;
 const uploads = new Map();
 const api = {
+  async 'GET version'(u, q) { return { version: await update.version, update: LOCAL ? await update.check(q.get('now') === '1') : null, state: update.state() }; },
+  async 'POST update'(u) { if (!LOCAL || u?.r !== 'admin') throw new Refuse(403, 'העדכון נעשה מעצמו'); update.install(); return { ok: true }; },
   async 'GET me'(u) { return { role: u?.r || null, name: u?.name || '', gemini: LOCAL ? local.ready() : bot.free() || bot.paid(), local: LOCAL, paid: bot.paid(), waiting: u?.r === 'admin' ? state.asks.filter((a) => a.status === 'wait').length : 0 }; },
   async 'POST login'(u, q, { req, res }) {
     if (!limit(`in:${ip(req)}`, 6, 9e5) || !limit('in', 300, DAY)) throw new Refuse(429, 'יותר מדי ניסיונות. נסה שוב בעוד רבע שעה');
@@ -123,18 +126,24 @@ const api = {
   // n: מילים לשלילה, d: מרחק מרבי או רשימת מרחקים, o: לפי הסדר, t: טבלה, שבה ראשי תיבות צריכים גרשיים
   async 'GET search'(u, q) {
     const { groups: full, fix } = await wanted(q, 60); if (!full.length) return { total: 0, hits: [], books: [], used: [], fix };
-    const id = Number(q.get('book')) || 0, cat = q.get('cat') ? Number(q.get('cat')) : null, near = apart(q), from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
+    const id = Number(q.get('book')) || 0, set = some(q), cat = q.get('cat') ? Number(q.get('cat')) : null, near = apart(q), from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
     let inside = null; if (cat != null) { inside = new Set([cat]); const { cats } = await library(); for (let more = true; more;) { more = false; for (const [c, p] of cats) if (inside.has(p) && !inside.has(c)) { inside.add(c); more = true; } } }
-    const r = await search(full, { limit: 40, from, near, order: q.get('o') === '1', alone: q.get('x') === '1', not: without(q), sort: q.get('sort') === 'order' ? 'order' : 'rank', per: id ? 1e9 : 6, count: true, key: JSON.stringify([u.r, full, id, cat, q.get('x'), q.get('n')]), allow: (b) => !(u.r !== 'admin' && b.lock) && (!id || b.id === id) && (!inside || inside.has(b.cat)) });
+    const r = await search(full, { limit: 40, from, near, order: q.get('o') === '1', alone: q.get('x') === '1', not: without(q), sort: q.get('sort') === 'order' ? 'order' : 'rank', per: id ? 1e9 : 6, count: true, key: JSON.stringify([u.r, full, id, q.get('books'), cat, q.get('x'), q.get('n')]), allow: (b) => !(u.r !== 'admin' && b.lock) && (!id || b.id === id) && (!set || set.has(b.id)) && (!inside || inside.has(b.cat)) });
     return { used: full, fix, total: r.total, checked: r.checked, common: r.common, more: r.more, books: r.books.map(([b, n]) => [`t-${b}`, n]), hits: await Promise.all(r.hits.map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index), text: plainText(await line(book.id, index), full) }))) };
   },
   // אותו חיפוש, בתוך כל ספרי היברובוקס
   async 'GET scans'(u, q) {
     if (u.r === 'guest' && !limit(`hbs:${u.id}`, 150, 36e5)) throw new Refuse(429, 'יותר מדי חיפושים. נסה שוב בעוד שעה');
     const { groups: full, fix } = await wanted(q, q.get('t') === '1' ? 16 : 8); if (!full.length) return { total: 0, hits: [], books: [], used: [], fix, indexed: await scans.status() };
-    const near = apart(q), order = q.get('o') === '1', alone = q.get('x') === '1', not = without(q), books = q.get('book') ? new Set([Number(q.get('book'))]) : null, from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
-    const r = await scans.search(full, { from, near, order, alone, not, books, key: JSON.stringify([full, near, order, alone, not, q.get('book')]) });
+    const near = apart(q), order = q.get('o') === '1', alone = q.get('x') === '1', not = without(q), books = q.get('book') ? new Set([Number(q.get('book'))]) : some(q), from = Math.max(0, Math.min(400, Number(q.get('from')) || 0));
+    const r = await scans.search(full, { from, near, order, alone, not, books, key: JSON.stringify([full, near, order, alone, not, q.get('book'), q.get('books')]) });
     return { ...r, used: full, fix, hits: r.hits.map(({ book, page, text }) => ({ id: `hb-${book}`, line: page, text: plainText(text, full) })), books: r.books.map(([b, n]) => [`hb-${b}`, n]), indexed: await scans.status() };
+  },
+  async 'GET inside'(u, q) {
+    if (u.r === 'guest' && !limit(`in:${u.id}`, 200, 36e5)) throw new Refuse(429, 'יותר מדי חיפושים. נסה שוב בעוד שעה');
+    const asks = String(q.get('q') || '').slice(0, 400).split('++').slice(0, 6).map((x) => x.trim()).filter(Boolean).map((x) => (/^["״].*["״]$/.test(x) ? plain(x) : plain(x).split(' ').filter((w) => w.length > 1 || /\d/.test(w)))).filter((x) => x.length); if (!asks.length) return { count: 0, letters: 0, hits: [] };
+    const r = await scans.inside(Number(q.get('book')) || 0, asks, Number(q.get('from')) || 1, Number(q.get('to')) || Infinity); if (!r) throw new Refuse(404, 'הספר הזה עוד לא נכנס למאגר החיפוש'); const all = asks.flat();
+    return { count: r.count, letters: r.letters, total: r.hits.length, hits: r.hits.slice(0, 2000).map((h) => ({ n: h.n, text: plainText(h.text, all.map((w) => [w])).slice(0, 170) })) };
   },
   async 'GET hbtext'(u, q) { const r = await scans.page(Number(q.get('book')) || 0, Number(q.get('page')) || 1); if (!r) throw new Refuse(404, 'גם הטקסט של הספר הזה אינו בהארד דיסק'); return r; },
   async 'GET complete'(u, q) { return { words: await dict.complete(String(q.get('q') || '').slice(0, 30), 14) }; },
@@ -231,6 +240,7 @@ const api = {
   },
 };
 for (const k of ['search', 'scans']) api[`POST ${k}`] = (u, q, x) => api[`GET ${k}`](u, new URLSearchParams(Object.entries(q).map(([a, b]) => [a, String(b)])), x); // רשימת צורות ארוכה אינה נכנסת בכתובת
+const some = (q) => { const l = String(q.get('books') || '').split(',').map(Number).filter(Boolean).slice(0, 80); return l.length ? new Set(l) : null; }; // חיפוש רק בספרים מסוימים
 const admin = (u) => { if (u.r !== 'admin') throw new Refuse(403, 'הפעולה למנהל בלבד'); };
 const thread = (h) => { const l = Array.isArray(h) ? h.slice(-4) : []; if (JSON.stringify(l).length > 250000) return []; return l.filter((t) => t && typeof t.question === 'string' && Array.isArray(t.paragraphs) && Array.isArray(t.sources)).map((t) => ({ question: t.question, paragraphs: t.paragraphs.map((p) => ({ text: String(p.text || ''), sources: p.sources || [], quotes: p.quotes || [] })), sources: t.sources, near: t.near || [] })); };
 async function addAsk(u, kind, data, text) {
@@ -270,7 +280,7 @@ async function read(u, path, req, res) {
   throw new Refuse(404, 'לא נמצא');
 }
 http.createServer(async (req, res) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('X-Robots-Tag', 'noindex');
+  res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); res.setHeader('X-Robots-Tag', 'noindex');
   try {
     if (LOCAL && !/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) throw new Refuse(403, 'הגישה מהמחשב הזה בלבד'); // אתר זר אינו יכול להתחזות
     const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname);
@@ -281,7 +291,7 @@ http.createServer(async (req, res) => {
     }
     await loaded; const u = who(req), name = path.slice(5), post = req.method === 'POST';
     if (post && req.headers['x-books'] !== '1') throw new Refuse(400, 'בקשה לא תקינה');
-    if (!u && !['me', 'login', 'guest'].includes(name)) throw new Refuse(401, 'צריך להיכנס מחדש');
+    if (!u && !['me', 'login', 'guest', 'version'].includes(name)) throw new Refuse(401, 'צריך להיכנס מחדש');
     if (req.method === 'GET' && name.startsWith('file/')) return await read(u, name.slice(5), req, res);
     if (post && name === 'part') {
       const x = uploads.get(url.searchParams.get('upload')); if (!x || x.by !== u.id) throw new Refuse(404, 'ההעלאה פגה'); const d = await body(req, 8.5e6); if (x.got + d.length > x.size) throw new Refuse(400, 'גודל לא תואם');

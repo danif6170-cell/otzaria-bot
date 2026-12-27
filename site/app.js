@@ -1,6 +1,8 @@
 import { askBot, bookParts, call, gz, gzText, hebrewBook, upload } from './store.js';
 import { PdfView, plain } from './pdf-view.js';
 import { setup } from './extra.js';
+import { menus } from './menu.js';
+import { watch } from './update.js';
 import { clock, daf, dateTitle, times, today } from './day.js';
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -131,6 +133,7 @@ function frame() {
     const b = byId(id); if (!b) return ''; const t = el('div', { className: `tab${S.book?.id === id ? ' on' : ''}`, title: b.title }), x = el('button', { className: 'icon', title: 'סגור', onclick: () => closeTab(id) }, icon('x')); x.setAttribute('aria-label', `סגור את ${b.title}`);
     const go = el('button', { className: 'name', onclick: () => open(b) }, icon(b.kind === 'text' ? 'book' : 'pdf'), el('span', { textContent: b.title })); go.setAttribute('role', 'tab'); go.setAttribute('aria-selected', S.book?.id === id); t.onauxclick = (e) => { if (e.button === 1) closeTab(id); }; t.append(go, x); return t;
   }));
+  if (S.split && S.book) $('tabs').prepend(el('button', { className: 'icon', title: 'בחר ספר אחר', onclick: () => $('homeBtn').click() }, icon('list')));
   if (!S.tabs.length) $('tabs').append(el('span', { className: 'soft name0', textContent: 'הספרים שלי' }));
   $('tabs').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -242,7 +245,7 @@ $('listBtn').onclick = () => { if (matchMedia('(max-width:760px)').matches) $('a
 const byId = (id) => S.mine.find((b) => b.id === id) || S.books.find((b) => b.id === id) || S.hb.find((b) => b.id === id);
 $('homeBtn').onclick = () => { if (location.hash.length > 1) location.hash = ''; else showHome(); };
 function showHome() {
-  closeBook(); S.screen = 'home'; frame(); $('reader').hidden = true; $('home').hidden = false; $('home').className = 'home'; document.title = 'הספרים שלי';
+  closeBook(); S.screen = 'home'; $('app').classList.remove('reads'); frame(); $('reader').hidden = true; $('home').hidden = false; $('home').className = 'home'; document.title = 'הספרים שלי';
   const day = today(), item = (b, ...more) => el('button', { className: 'item', onclick: () => open(b) }, icon(b.kind === 'text' ? 'book' : 'pdf'), el('span', { textContent: [b.title, b.kind === 'hb' ? author(b.author) : b.author].filter(Boolean).join(', ') }), ...more);
   const card = (title, list, empty) => el('div', { className: 'card' }, el('h2', { textContent: title }), ...(list.length ? list : [el('p', { textContent: empty })]));
   const recent = keep.get('recent', []).map((r) => [byId(r.id), r]).filter(([b]) => b).slice(0, 8);
@@ -271,17 +274,28 @@ function route() {
   if (S.book?.id === id) return;
   const b = byId(id); if (b) open(b, Number(at) || 0);
 }
-const X = setup({ S, $, el, icon, keep, toast, open, pdf: () => pdf(), byId: (id) => byId(id), under, screen, showHome, showLibrary, refresh, paint, buildTools, buildShortcuts, plain, gz, call, author, pick, sendAsk, safe, frame, pickArea });
+const X = setup({ S, $, el, icon, keep, toast, open, pdf: () => pdf(), byId: (id) => byId(id), under, screen, showHome, showLibrary, refresh, paint, buildTools, buildShortcuts, plain, gz, call, author, pick, sendAsk, safe, frame, pickArea, search });
 window.addEventListener('hashchange', route);
-function closeBook() { turn++; X.closed(); S.view?.close(); S.view = null; S.book = null; if (document.fullscreenElement) document.exitFullscreen(); }
+// ---------- ספר שני לצד הראשון ----------
+S.split = window.parent !== window && new URLSearchParams(location.search).has('second'); if (S.split) document.documentElement.classList.add('second');
+function second(b) {
+  if (S.split) return; if (innerWidth < 900) { toast('המסך צר מדי לשני ספרים. אפשר לפתוח בלשונית נוספת.'); return; }
+  const box = $('second'); box.querySelector('iframe')?.remove(); const f = el('iframe', { title: 'הספר השני', src: `${location.pathname}?second=1${b ? `#${b.id}` : ''}` }); f.allow = 'clipboard-write; fullscreen'; f.allowFullscreen = true; box.append(f); box.hidden = false; $('app').classList.add('nolist', 'pairs');
+  if (b && !S.book) $('readBtn').click(); buildTools();
+}
+$('secondClose').onclick = () => { $('second').hidden = true; $('second').querySelector('iframe')?.remove(); $('app').classList.remove('nolist', 'pairs'); buildTools(); };
+const askAbout = (t) => { showTalk(); const box = $('home').querySelector('textarea'); if (box) { box.value = `הסבר את הקטע הזה, ואיפה עוד דנים בו: "${t.slice(0, 700)}"`; box.focus(); } };
+menus({ S, $, el, icon, X, open, toast, pdf: () => pdf(), byId, star, starred: () => starred(), closeTab, frame, plain, save, openPrint, startSnip, askAbout, refresh, keep, second, take, download: () => download(), outside: (b) => outside(b) });
+if (!S.split) watch({ $, el, call, toast, keep, local: () => S.local, busy: () => busy || waiting.size > 0, push });
+function closeBook() { turn++; S.scan = null; $('findFrom').value = $('findTo').value = ''; X.closed(); S.view?.close(); S.view = null; S.book = null; if (document.fullscreenElement) document.exitFullscreen(); }
 async function open(b, at, head, words) {
   if (S.book?.id === b.id) { if (words && S.view?.info) { S.view.words = words; await S.view.redraw(); } if (S.view?.info && (at || head)) S.view.show(head ? S.view.heading(head) : at); else if (at) { const p = pdf(); if (p && words) X.setWords(words.flatMap((w) => plain(w).split(' '))); p?.go(at); } return; }
   closeBook(); const mine = ++turn;
   X.log('book', b.title, b.id); const before = S.tabs.indexOf(S.last); if (!S.tabs.includes(b.id) && before >= 0 && X.get().tabs === 'same') S.tabs[before] = b.id;
   if (!S.tabs.includes(b.id)) { S.tabs.push(b.id); if (S.tabs.length > 12) S.tabs.shift(); } S.last = b.id;
-  S.screen = 'book'; S.book = b; link(b); frame(); $('app').classList.remove('showlist'); $('home').hidden = true; $('reader').hidden = false;
+  S.screen = 'book'; S.book = b; $('app').classList.add('reads'); link(b); frame(); $('app').classList.remove('showlist'); $('home').hidden = true; $('reader').hidden = false;
   $('bookTitle').textContent = document.title = [b.title, b.kind === 'hb' ? author(b.author) : b.author].filter(Boolean).join(', ');
-  $('pageNo').hidden = b.kind === 'text'; $('find').value = ''; $('findStatus').textContent = ''; $('pageCount').textContent = '';
+  $('pageNo').hidden = b.kind === 'text'; document.querySelector('#scope .range').hidden = b.kind === 'text'; $('find').value = ''; $('findStatus').textContent = ''; $('pageCount').textContent = '';
   $('view').className = ''; $('view').replaceChildren(el('p', { textContent: 'הספר נפתח…', style: 'padding:24px' }));
   paint(); buildTools();
   at ||= keep.get('recent', []).find((r) => r.id === b.id)?.n || 0;
@@ -300,6 +314,7 @@ async function open(b, at, head, words) {
 }
 // במהדורה שעל ההארד דיסק: ספר שהסריקה שלו לא הורדה נקרא בטקסט שזוהה ממנה
 async function scanText(b, n, words) {
+  S.scan = (k, w) => scanText(b, k, w).catch((e) => toast(e.message));
   const r = await call('hbtext', { query: { book: b.n, page: n } }); if (S.book?.id !== b.id) return; const go = (k) => scanText(b, k, words).catch((e) => toast(e.message));
   const box = el('div', { className: 'scantext' }), want = [...new Set(words.flatMap((w) => plain(w).split(' ')))].filter((w) => w.length > 1); page(r.page, r.count);
   for (const l of r.text.split('\n')) { const p = el('p'); for (const w of l.split(/(\s+)/)) { const k = plain(w); p.append(want.some((x) => k === x || (k.endsWith(x) && k.length - x.length < 4)) ? el('mark', { textContent: w }) : w); } box.append(p); }
@@ -376,7 +391,8 @@ function buildTools() {
   if (scan) { add('two', 'שני עמודים', () => { S.two = !S.two; keep.set('two', S.two); pdf()?.setTwo(S.two); buildTools(); }, S.two); add('width', 'התאם לרוחב', () => fit('width')); add('height', 'התאם לגובה', () => fit('page')); }
   const quiet = $('app').classList.contains('reading'); if (!off.has('reading') || quiet) out.push(Object.assign(tool('reading', quiet ? 'צא ממצב קריאה' : 'מצב קריאה', () => X.reading(), quiet)));
   add('full', 'מסך מלא', () => (document.fullscreenElement ? document.exitFullscreen() : $('reader').requestFullscreen())); if (scan) add('region', 'הגדל אזור', X.region); add('plus', 'הגדל', () => zoom(1.15)); add('minus', 'הקטן', () => zoom(1 / 1.15)); line();
-  if (scan) add('snip', 'סמן קטע והעתק', startSnip); if (b && !b.lock) add('print', 'הדפס', openPrint); line();
+  if (b && !S.split) add('split', 'שני ספרים זה לצד זה', () => ($('second').hidden ? second() : $('secondClose').click()), !$('second').hidden);
+  if (scan) add('snip', 'סמן קטע והעתק', startSnip); if (b && !b.lock) add('print', 'הדפס', () => openPrint()); line();
   if (b) { add('mark', 'סימניה במקום הזה', X.bookmark); add('note', 'הוסף הערה', () => (scan ? X.area('note') : X.note())); if (!b.lock) add('light', 'הדגש', () => X.area('light')); line(); add('star', on ? 'הסר מהמועדפים' : 'הוסף למועדפים', () => star(b), null, on ? 'star-on' : 'star'); add('tolist', 'שמור לרשימה', X.toList); add('info', 'פרטי הספר', X.details); add('share', 'שתף קישור למקום הזה', X.share); add('window', 'פתח בחלון חדש', () => window.open(location.href.split('#')[0] + `#${b.id}/${pdf()?.want || S.view?.at || 0}`, '_blank', 'width=1000,height=800')); }
   if (scan) { line(); add('down', 'הורד למחשב', download); }
   if (b?.kind === 'hb') { if (!wait && !S.local) { add('take', S.admin ? 'קח למאגר שלי' : 'בקש להוסיף למאגר', () => take(b)); add('ocr', S.admin ? 'קח למאגר עם זיהוי טקסט' : 'בקש להוסיף עם זיהוי טקסט', () => take(b, true)); } add('site', 'פתח באתר היברובוקס', () => outside(b), null, 'out'); }
@@ -384,11 +400,11 @@ function buildTools() {
   $('tools').replaceChildren(...out);
 }
 // ---------- הדפסה ----------
-function openPrint() {
+function openPrint(only) {
   const p = pdf(), v = S.view; if (!p && !v?.info) { toast('הספר עוד נפתח'); return; }
   const toc = p ? [] : v.info.toc; $('printBook').textContent = $('bookTitle').textContent; $('printStatus').className = ''; $('printStatus').textContent = '';
   $('printPages').hidden = !p; $('printHeads').hidden = !toc.length;
-  if (p) for (const [id, n] of [['printFrom', p.want], ['printTo', p.want]]) { $(id).max = p.count; $(id).value = n; }
+  if (p) for (const [id, n] of [['printFrom', only || p.want], ['printTo', only || p.want]]) { $(id).max = p.count; $(id).value = n; }
   else if (toc.length) {
     const now = Math.max(0, toc.findLastIndex(([, , n]) => n <= v.at));
     for (const id of ['headFrom', 'headTo']) { $(id).replaceChildren(...toc.map(([l, t], i) => el('option', { value: i, textContent: `${'  '.repeat(l)}${t}` }))); $(id).value = now; }
