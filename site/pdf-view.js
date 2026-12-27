@@ -103,7 +103,13 @@ export class PdfView {
     await page.render({ canvas, viewport: v, intent: 'print' }).promise;
     const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.9)); canvas.width = canvas.height = 0; return blob;
   }
-mark(s) { if (!this.words?.length) return; for (const x of s.el.querySelectorAll('.textLayer span')) { const t = plain(x.textContent); if (this.words.some((w) => t.includes(w))) x.classList.add('hit'); } }
+  // רק המילה עצמה נצבעת, ולא השורה כולה: מקומה נמדד מתוך שכבת הטקסט שמעל הסריקה
+  mark(s) {
+    for (const x of s.el.querySelectorAll('.found1')) x.remove(); if (!this.words?.length || !s.el.isConnected) return;
+    const find = new RegExp([...new Set(this.words)].filter(Boolean).sort((a, b) => b.length - a.length).map((w) => [...w].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('["\'׳״”’\u0591-\u05c7]*')).join('|'), 'g'), box = s.el.getBoundingClientRect(), out = [];
+    for (const x of s.el.querySelectorAll('.textLayer span')) { const n = x.firstChild; if (n?.nodeType !== 3) continue; for (const m of n.data.matchAll(find)) { if (!m[0]) continue; const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); for (const c of r.getClientRects()) if (c.width > 1 && c.height > 1) out.push(c); } }
+    for (const c of out.slice(0, 400)) { const d = document.createElement('div'); d.className = 'found1'; d.style.cssText = `left:${(c.left - box.left) / box.width * 100}%;top:${(c.top - box.top) / box.height * 100}%;width:${c.width / box.width * 100}%;height:${c.height / box.height * 100}%`; s.el.append(d); }
+  }
   // המקום של סימון על הדף, בחלקים מגודל הדף
   locate(rect) {
     let best = null, most = 0; for (const s of this.sheets) { const r = s.el.getBoundingClientRect(), w = Math.min(r.right, rect.right) - Math.max(r.left, rect.left), h = Math.min(r.bottom, rect.bottom) - Math.max(r.top, rect.top); if (w > 0 && h > 0 && w * h > most) { most = w * h; best = [s, r]; } }

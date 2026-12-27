@@ -135,3 +135,12 @@ mark.ref{background:none;color:var(--main);cursor:pointer;border-bottom:1px dott
 .second #app,.second #app.nolist{grid-template:"tabs" 34px "main" minmax(0,1fr)/minmax(0,1fr)!important}.second #strip,.second #rail,.second #quick,.second #deep{display:none!important}.second #panel{display:flex!important;grid-area:main;position:static;z-index:9;border:0}.second .reads #panel{display:none!important}.second #home{visibility:hidden}.second #nav{width:170px}
 #scope .range{display:flex;align-items:center;gap:6px;width:100%;margin-top:6px;font-size:14px}#scope .range[hidden]{display:none}#scope .range input{width:62px;padding:2px 6px}
 #update{width:460px}#update p{margin:0 0 10px}#update progress{width:100%;height:18px;accent-color:var(--main)}#update li{margin:6px 0}#update ul{padding-inline-start:20px;margin:6px 0 12px}
+
+.found1{position:absolute;z-index:2;background:#ffd54f;mix-blend-mode:multiply;border-radius:2px;pointer-events:none}
+.tab.pin{min-width:64px;max-width:150px}.tab.pin .icon{display:none}
+#main.stack:has(#second:not([hidden])){flex-direction:column}#main.turn{flex-direction:row-reverse}#main.stack.turn:has(#second:not([hidden])){flex-direction:column-reverse}#main.stack #second{border-right:0;border-top:3px solid var(--line)}#main.stack #reader,#main.stack #second{min-height:0}
+#second header .icon svg{width:18px;height:18px}
+#snip .row{flex-wrap:wrap}#paper.snip p{font-size:12pt;margin:0 0 8pt}#paper.snip img{max-width:100%;max-height:240mm}
+.row1 .pickme{flex:none;width:15px;height:15px;margin:0;margin-inline-end:-3px;accent-color:var(--main);opacity:.45}.row1:hover .pickme,.row1 .pickme:checked{opacity:1}
+#marked{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:14px}#marked[hidden]{display:none}#marked span{flex:1}#marked button{padding:4px 10px;font-size:13px}
+#navBody h3{margin:10px 8px 4px;font-size:14px;color:var(--main)}

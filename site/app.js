@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const icon = (name) => { const d = document.createElement('span'); d.innerHTML = `<svg aria-hidden="true"><use href="icons.svg#${name}"/></svg>`; return d.firstChild; };
 // הנתונים של המנהל נשמרים בנפרד, נשלחים למאגר, ונמחקים מהמחשב ביציאה
-const SYNC = new Set(['stars', 'recent', 'notes', 'lists', 'desks', 'log', 'quick', 'hidden', 'set', 'index']); let own = '', waiting = new Set(), pushing;
+const SYNC = new Set(['stars', 'recent', 'notes', 'lists', 'desks', 'log', 'quick', 'hidden', 'set', 'index', 'starts', 'hot', 'names', 'pins']); let own = '', waiting = new Set(), pushing;
 const keep = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(own + k)) ?? d; } catch { return d; } },
   set(k, v, silent) { try { localStorage.setItem(own + k, JSON.stringify(v)); } catch { /* הדפדפן חוסם שמירה */ } if (own && SYNC.has(k) && !silent) { const t = keep.get('times', {}); t[k] = Date.now(); keep.set('times', t); waiting.add(k); const slow = ['recent', 'log'].includes(k); if (!slow || !pushing) { clearTimeout(pushing); pushing = setTimeout(push, slow ? 120000 : 6000); } } },
@@ -130,8 +130,8 @@ function frame() {
   for (const id of ['libBtn', 'readBtn', 'findBtn', 'askBtn', 'asksBtn', 'mineBtn', 'setBtn']) $(id).classList.toggle('on', id === on); $('homeBtn').classList.toggle('on', on === 'homeBtn');
   $('readBtn').querySelector('use').setAttribute('href', `icons.svg#read${on === 'readBtn' ? '-on' : ''}`);
   $('tabs').replaceChildren(...S.tabs.map((id) => {
-    const b = byId(id); if (!b) return ''; const t = el('div', { className: `tab${S.book?.id === id ? ' on' : ''}`, title: b.title }), x = el('button', { className: 'icon', title: 'סגור', onclick: () => closeTab(id) }, icon('x')); x.setAttribute('aria-label', `סגור את ${b.title}`);
-    const go = el('button', { className: 'name', onclick: () => open(b) }, icon(b.kind === 'text' ? 'book' : 'pdf'), el('span', { textContent: b.title })); go.setAttribute('role', 'tab'); go.setAttribute('aria-selected', S.book?.id === id); t.onauxclick = (e) => { if (e.button === 1) closeTab(id); }; t.append(go, x); return t;
+    const b = byId(id); if (!b) return ''; const pin = keep.get('pins', []).includes(id), t = el('div', { className: `tab${S.book?.id === id ? ' on' : ''}${pin ? ' pin' : ''}`, title: b.title }), x = el('button', { className: 'icon', title: 'סגור', onclick: () => closeTab(id) }, icon('x')); x.setAttribute('aria-label', `סגור את ${b.title}`);
+    const go = el('button', { className: 'name', onclick: () => open(b) }, icon(pin ? 'pin' : b.kind === 'text' ? 'book' : 'pdf'), el('span', { textContent: keep.get('names', {})[id] || b.title })); go.setAttribute('role', 'tab'); go.setAttribute('aria-selected', S.book?.id === id); t.onauxclick = (e) => { if (e.button === 1) closeTab(id); }; t.append(go, x); return t;
   }));
   if (S.split && S.book) $('tabs').prepend(el('button', { className: 'icon', title: 'בחר ספר אחר', onclick: () => $('homeBtn').click() }, icon('list')));
   if (!S.tabs.length) $('tabs').append(el('span', { className: 'soft name0', textContent: 'הספרים שלי' }));
@@ -157,6 +157,13 @@ const has = (id) => S.mine.some((b) => b.id === id);
 const shown = () => new Set([...document.querySelectorAll('#sources input:checked')].map((x) => x.value));
 const word = (text, w) => { const t = ` ${text} `; if (t.includes(` ${w} `)) return 3; if ([...'הובלמשכ'].some((h) => t.includes(` ${h}${w} `) || (w.length > 3 && w[0] === h && t.includes(` ${w.slice(1)} `)))) return 2; return w.length > 1 && text.includes(w) ? 1 : 0; };
 const bare = (t) => t.replace(/[וי]/g, '');
+// שם שהוקלד בטעות: כל מילה שאינה בשום ספר מוחלפת במילה הקרובה לה ביותר מתוך שמות הספרים והמחברים
+const vocab = new WeakMap();
+function nearName(list, query) {
+  const ws = plain(query).split(' ').filter(Boolean); if (!ws.length || ws.length > 8 || ws.every((w) => w.length < 4)) return ''; if (!vocab.has(list)) { const m = new Map(); for (const b of list) for (const w of new Set(`${b.key} ${b.who}`.split(' '))) if (w.length > 2) m.set(w, (m.get(w) || 0) + 1); vocab.set(list, m); }
+  const m = vocab.get(list), one = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; const x = a.slice(i), y = b.slice(i); return x.slice(1) === y.slice(1) || x === y.slice(1) || x.slice(1) === y || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2)); };
+  const out = ws.map((w) => { if (w.length < 4 || m.has(w)) return w; let best = w, top = 0; for (const [v, n] of m) if (n > top && one(w, v)) { best = v; top = n; } return best; }); return out.join(' ') === ws.join(' ') ? '' : out.join(' ');
+}
 function search(list, query, max = 400) {
   const run = (f) => {
     const q = f(plain(query)), words = q.split(' ').filter(Boolean), hits = [];
@@ -171,6 +178,7 @@ function search(list, query, max = 400) {
     return hits;
   };
   let hits = run((t) => t); if (!hits.length) hits = run(bare);
+  if (!hits.length && !search.again) { const q = nearName(list, query); if (q) { search.again = true; try { return search(list, q, max); } finally { search.again = false; } } }
   return hits.sort((a, b) => b[0] - a[0]).slice(0, max).map((h) => h[1]);
 }
 const under = (cat) => { const out = [], walk = (id) => { out.push(...(S.byCat.get(id) || [])); for (const c of S.cats.values()) if (c.parent === id) walk(c.id); }; walk(cat); return out; };
@@ -189,6 +197,10 @@ function refresh() {
   $('count').textContent = `${S.rows.length.toLocaleString('he')} ${S.cat != null && !q ? 'פריטים' : 'ספרים'}`;
   $('list').scrollTop = 0; paint();
 }
+function paintMarked() {
+  const n = S.marked.size, box = $('marked'); box.hidden = !n; if (!n) return; const b = (t, fn) => el('button', { textContent: t, onclick: fn });
+  box.replaceChildren(el('span', { textContent: n === 1 ? 'ספר אחד מסומן' : `${n} מסומנים` }), b('חפש בהם', () => X.deepMarked()), b('לרשימה', () => X.toList([...S.marked])), b('נקה', () => { S.marked.clear(); paintMarked(); paint(); }));
+}
 function paint() {
   const ROW = S.row || 34;
   const box = $('list'), from = Math.max(0, Math.floor(box.scrollTop / ROW) - 6), to = Math.min(S.rows.length, from + Math.ceil(box.clientHeight / ROW) + 14);
@@ -198,6 +210,7 @@ function paint() {
     r.setAttribute('role', 'option'); r.style.top = `${(from + i) * ROW}px`;
     r.append(icon(b.kind === 'cat' ? 'folder' : b.kind === 'text' ? 'book' : 'pdf'), el('span', { className: 't' }, b.title, ' ', el('small', { textContent: b.kind === 'hb' ? author(b.author) : b.author || '' })));
     if (b.kind === 'hb') r.append(...(S.local ? [] : [takeButton(b)])); if (b.kind !== 'cat') r.append(starButton(b));
+    if (b.kind === 'text' || b.kind === 'hb') { const c = el('input', { type: 'checkbox', className: 'pickme', checked: S.marked.has(b.id), title: 'סמן לחיפוש', onclick: (ev) => ev.stopPropagation(), onchange: () => { if (c.checked && S.marked.size >= 80) { c.checked = false; toast('אפשר לסמן עד 80 ספרים'); return; } S.marked[c.checked ? 'add' : 'delete'](b.id); paintMarked(); } }); c.setAttribute('aria-label', `סמן את ${b.title}`); r.prepend(c); }
     r.onclick = () => (b.kind === 'cat' ? pick(b.id) : open(b));
     return r;
   }));
@@ -284,21 +297,25 @@ function second(b) {
   if (b && !S.book) $('readBtn').click(); buildTools();
 }
 $('secondClose').onclick = () => { $('second').hidden = true; $('second').querySelector('iframe')?.remove(); $('app').classList.remove('nolist', 'pairs'); buildTools(); };
+const splitWay = () => { const w = keep.get('split', {}); $('main').classList.toggle('stack', !!w.down); $('main').classList.toggle('turn', !!w.turn); }; splitWay();
+$('secondDown').onclick = () => { const w = keep.get('split', {}); keep.set('split', { ...w, down: !w.down }); splitWay(); };
+$('secondTurn').onclick = () => { const w = keep.get('split', {}); keep.set('split', { ...w, turn: !w.turn }); splitWay(); };
+S.second = second; S.marked = new Set();
 const askAbout = (t) => { showTalk(); const box = $('home').querySelector('textarea'); if (box) { box.value = `הסבר את הקטע הזה, ואיפה עוד דנים בו: "${t.slice(0, 700)}"`; box.focus(); } };
-menus({ S, $, el, icon, X, open, toast, pdf: () => pdf(), byId, star, starred: () => starred(), closeTab, frame, plain, save, openPrint, startSnip, askAbout, refresh, keep, second, take, download: () => download(), outside: (b) => outside(b) });
+menus({ S, $, el, icon, X, open, toast, pdf: () => pdf(), byId, star, starred: () => starred(), closeTab, frame, plain, save, openPrint, startSnip, askAbout, refresh, keep, second, take, download: () => download(), outside: (b) => outside(b), author });
 if (!S.split) watch({ $, el, call, toast, keep, local: () => S.local, busy: () => busy || waiting.size > 0, push });
 function closeBook() { turn++; S.scan = null; $('findFrom').value = $('findTo').value = ''; X.closed(); S.view?.close(); S.view = null; S.book = null; if (document.fullscreenElement) document.exitFullscreen(); }
 async function open(b, at, head, words) {
   if (S.book?.id === b.id) { if (words && S.view?.info) { S.view.words = words; await S.view.redraw(); } if (S.view?.info && (at || head)) S.view.show(head ? S.view.heading(head) : at); else if (at) { const p = pdf(); if (p && words) X.setWords(words.flatMap((w) => plain(w).split(' '))); p?.go(at); } return; }
   closeBook(); const mine = ++turn;
   X.log('book', b.title, b.id); const before = S.tabs.indexOf(S.last); if (!S.tabs.includes(b.id) && before >= 0 && X.get().tabs === 'same') S.tabs[before] = b.id;
-  if (!S.tabs.includes(b.id)) { S.tabs.push(b.id); if (S.tabs.length > 12) S.tabs.shift(); } S.last = b.id;
+  if (!S.tabs.includes(b.id)) { S.tabs.push(b.id); if (S.tabs.length > 12) { const k = S.tabs.findIndex((x) => x !== b.id && !keep.get('pins', []).includes(x)); S.tabs.splice(Math.max(0, k), 1); } } S.last = b.id;
   S.screen = 'book'; S.book = b; $('app').classList.add('reads'); link(b); frame(); $('app').classList.remove('showlist'); $('home').hidden = true; $('reader').hidden = false;
   $('bookTitle').textContent = document.title = [b.title, b.kind === 'hb' ? author(b.author) : b.author].filter(Boolean).join(', ');
   $('pageNo').hidden = b.kind === 'text'; document.querySelector('#scope .range').hidden = b.kind === 'text'; $('find').value = ''; $('findStatus').textContent = ''; $('pageCount').textContent = '';
   $('view').className = ''; $('view').replaceChildren(el('p', { textContent: 'הספר נפתח…', style: 'padding:24px' }));
   paint(); buildTools();
-  at ||= keep.get('recent', []).find((r) => r.id === b.id)?.n || 0;
+  at ||= keep.get('starts', {})[b.id] || keep.get('recent', []).find((r) => r.id === b.id)?.n || 0;
   try {
     if (b.kind === 'text') { S.view = new TextView(b, at, head); S.view.words = words || []; }
     else {
@@ -400,11 +417,11 @@ function buildTools() {
   $('tools').replaceChildren(...out);
 }
 // ---------- הדפסה ----------
-function openPrint(only) {
+function openPrint(only, to = only) {
   const p = pdf(), v = S.view; if (!p && !v?.info) { toast('הספר עוד נפתח'); return; }
   const toc = p ? [] : v.info.toc; $('printBook').textContent = $('bookTitle').textContent; $('printStatus').className = ''; $('printStatus').textContent = '';
   $('printPages').hidden = !p; $('printHeads').hidden = !toc.length;
-  if (p) for (const [id, n] of [['printFrom', only || p.want], ['printTo', only || p.want]]) { $(id).max = p.count; $(id).value = n; }
+  if (p) for (const [id, n] of [['printFrom', only || p.want], ['printTo', to || p.want]]) { $(id).max = p.count; $(id).value = n; }
   else if (toc.length) {
     const now = Math.max(0, toc.findLastIndex(([, , n]) => n <= v.at));
     for (const id of ['headFrom', 'headTo']) { $(id).replaceChildren(...toc.map(([l, t], i) => el('option', { value: i, textContent: `${'  '.repeat(l)}${t}` }))); $(id).value = now; }
@@ -455,7 +472,7 @@ async function recognize(canvas) {
   }
   return (await (await reader).recognize(canvas)).data.text.replace(/[\u200e\u200f\u202a-\u202e\f]/g, '').replace(/\n{3,}/g, '\n\n').trim();
 }
-function startSnip() { const v = pdf(); if (v) pickArea('סמן בעכבר את הקטע. לביטול: מקש אסקייפ', async (r) => { try { const got = await v.region(r); if (got) showSnip(got); else toast('הסימון אינו על דף'); } catch (x) { console.error(x); toast('לא הצלחתי לצלם את הקטע'); } }); }
+function startSnip() { const v = pdf(); if (v) pickArea('סמן בעכבר את הקטע. לביטול: מקש אסקייפ', async (r) => { try { const got = await v.region(r); snipAt = v.locate(r); if (got) showSnip(got); else toast('הסימון אינו על דף'); } catch (x) { console.error(x); toast('לא הצלחתי לצלם את הקטע'); } }); }
 function pickArea(text, done) {
   const box = $('view'); if (box.classList.contains('select')) return;
   toast(text); box.classList.add('select');
@@ -475,7 +492,7 @@ function pickArea(text, done) {
   };
   box.addEventListener('pointerdown', down, true); addEventListener('keydown', key);
 }
-let snip;
+let snip, snipAt = null;
 async function showSnip({ canvas, text }) {
   const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/png')); snip = blob;
   $('snipImg').src = URL.createObjectURL(blob); $('snipText').value = text; $('snipStatus').className = ''; $('snipStatus').textContent = text ? '' : 'מזהה את הטקסט…'; $('snip').showModal();
@@ -485,7 +502,13 @@ async function showSnip({ canvas, text }) {
 $('copyImg').onclick = () => navigator.clipboard.write([new ClipboardItem({ 'image/png': snip })]).then(() => toast('התמונה הועתקה'), () => toast('הדפדפן חסם את ההעתקה'));
 $('saveImg').onclick = () => save(snip, 'קטע.png');
 $('copyText').onclick = () => navigator.clipboard.writeText($('snipText').value).then(() => toast('הטקסט הועתק'), () => toast('הדפדפן חסם את ההעתקה'));
-$('searchText').onclick = () => { const a = $('snipText'), t = a.value.slice(a.selectionStart, a.selectionEnd) || a.value.split(/\s+/).slice(0, 4).join(' '); $('snip').close(); S.cat = null; $('search').value = t; refresh(); $('app').classList.remove('nolist'); };
+const snipWords = () => { const a = $('snipText'); return (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim().split(/\s+/).slice(0, 5).join(' ')).replace(/\s+/g, ' ').slice(0, 120); };
+$('searchText').onclick = () => { const t = snipWords(); if (!t) { toast('אין עדיין טקסט לחיפוש'); return; } $('snip').close(); X.deepFor(t); };
+$('lightSnip').onclick = () => { $('snip').close(); if (snipAt) { X.markRect(snipAt); toast('הקטע הודגש'); } };
+$('printSnip').onclick = async () => {
+  const paper = $('paper'), sheet = el('style', { id: 'sheet', textContent: '@page{margin:14mm}' }), u = URL.createObjectURL(snip), img = el('img', { src: u }); document.getElementById('sheet')?.remove(); await img.decode(); $('snip').close();
+  paper.className = 'snip'; paper.replaceChildren(el('p', { textContent: [$('bookTitle').textContent, snipAt && `עמוד ${snipAt.n}`].filter(Boolean).join(', ') }), img); document.head.append(sheet); window.print(); setTimeout(() => { if (paper.contains(img)) paper.replaceChildren(); sheet.remove(); URL.revokeObjectURL(u); }, 60000);
+};
 
 // ---------- הוספת ספר מהמחשב ----------
 document.querySelectorAll('dialog .close').forEach((b) => { b.onclick = () => b.closest('dialog').close(); });
