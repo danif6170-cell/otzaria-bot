@@ -94,21 +94,29 @@ function showTalk() {
   screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.local ? [el('p', { className: 'soft', textContent: 'המודל רץ על המחשב הזה, בלי אינטרנט. הוא מביא את לשון המקורות שעונים על השאלה, ועלול לטעות בבחירה. מספר ליד קטע פותח את הספר במקום.' })] : S.admin ? [] : [el('p', { textContent: S.paid ? 'השאלות כאן בגמיני החינמי, בלי אישור. לתשובה בגמיני בתשלום נשלחת בקשה למנהל.' : 'השאלות כאן בגמיני החינמי.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go, pro), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
   $('home').scrollTop = $('home').scrollHeight; box.focus();
 }
+const AREAS = { תנך: 'תנ"ך ומפרשיו', 'תלמוד בבלי': 'ש"ס ומפרשיו', 'תלמוד ירושלמי': 'ירושלמי ומפרשיו', משנה: 'משנה ומפרשיה', מדרש: 'מדרשים', שות: 'שו"ת', 'מחשבת ישראל': 'מחשבה', 'ספרי מוסר': 'מוסר' };
 function renderTurn(t) {
   const n = el('div', {}, el('p', { className: 'said', textContent: t.question }));
   if (t.note) { n.append(el('p', { className: t.bad ? 'err' : '', textContent: t.note })); t.node = n.lastChild; if (t.retry) n.append(el('button', { textContent: 'בקש מהמנהל תשובה בתשלום', onclick: () => { const q = t.retry; S.talk = S.talk.filter((x) => x !== t); sendAsk(q, null, true); } })); return n; }
-  const src = (i) => el('button', { className: 'src', textContent: i, title: t.sources[i - 1]?.title, onclick: () => { const s = t.sources[i - 1]; const b = s && byId(`t-${s.id}`); if (b) open(b, s.index); } });
-  for (const p of t.paragraphs) { if (p.text) n.append(el('p', {}, p.text, ...p.sources.map(src))); for (const q of p.quotes) n.append(el('blockquote', {}, q.text, src(q.source))); }
-  if (!t.paragraphs.length) n.append(el('p', { textContent: t.model === 'local' && t.sources.length ? 'לא נמצאה תשובה ברורה. אלה הקטעים הקרובים ביותר לשאלה:' : 'לא נמצאה תשובה במקורות.' })); if (t.missing?.length) n.append(el('p', { textContent: `לא נמצא: ${t.missing.join(', ')}` }));
-  t.sources.forEach((s, i) => n.append(el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), src(i + 1))));
+  const goto = (s, words) => { const b = s && byId(`${s.type === 'external' ? 'hb' : 't'}-${s.id}`); if (b) open(b, s.index, null, words); else if (s) toast('הספר אינו ברשימה'); };
+  const src = (i) => el('button', { className: 'src', textContent: i, title: t.sources[i - 1]?.title, onclick: () => goto(t.sources[i - 1]) });
+  if (t.root && t.paragraphs.length) n.append(el('p', { className: 'soft', textContent: `${t.sources.length} מקורות בתשובה${t.also?.length ? `, ועוד ${t.also.length} שייכים לנושא ברשימה שבסוף` : ''}. נקראו ${t.scanned}.` }));
+  for (const p of t.paragraphs) { if (p.title) n.append(el('h3', { textContent: p.title })); if (p.text) n.append(el('p', {}, p.text, ...p.sources.map(src))); for (const q of p.quotes) n.append(el('blockquote', {}, q.text, src(q.source))); }
+  if (t.more && !t.paragraphs.length) n.append(el('p', { textContent: 'לא נמצא חומר חדש מעבר למה שכבר הובא.' })); else if (!t.paragraphs.length) n.append(el('p', { textContent: t.model === 'local' && t.sources.length ? 'לא נמצאה תשובה ברורה. אלה הקטעים הקרובים ביותר לשאלה:' : 'לא נמצאה תשובה במקורות.' })); if (t.missing?.length) n.append(el('p', { textContent: `לא נמצא: ${t.missing.join(', ')}` }));
+  if (t.root) {
+    const group = (title, list, row) => { const box = el('details', { className: 'srcs' }, el('summary', { textContent: `${title} (${list.length})` })); let area = ''; box.append(...list.flatMap((s, i) => { const h = s.area && s.area !== area ? [el('h4', { textContent: AREAS[area = s.area] || s.area })] : []; return [...h, row(s, i)]; })); n.append(box); };
+    if (t.sources.length) group('המקורות שבתשובה', t.sources, (s, i) => el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), el('button', { textContent: 'פתח בספר', onclick: () => goto(s) })));
+    if (t.also?.length) group('עוד מקורות בנושא', t.also, (s) => el('button', { type: 'button', className: 'hit', onclick: () => goto(s) }, el('strong', { textContent: s.title }), el('span', { textContent: s.text })));
+    if (t.seen?.length && !busy && t === S.talk.filter((x) => x.root && !x.note).at(-1)) n.append(el('button', { className: 'tonal', textContent: 'חפש עוד מקורות', onclick: () => sendAsk(t.root, null, false, true) }));
+  } else t.sources.forEach((s, i) => n.append(el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), src(i + 1))));
   if (t.model === 'local' && t.paragraphs.length && t.near?.length) n.append(el('p', { className: 'soft', textContent: 'עוד מקורות קרובים שנמצאו:' }), ...t.near.map((s) => el('details', {}, el('summary', { textContent: s.title }), el('p', { textContent: s.text }), el('button', { textContent: 'פתח בספר', onclick: () => { const b = byId(`t-${s.id}`); if (b) open(b, s.index); } }))));
   if (t.tries?.length) n.append(el('details', {}, el('summary', { className: 'soft', textContent: 'מה נעשה בדרך' }), ...t.tries.map(([m, w, s]) => el('div', { className: 'soft', textContent: `${w}, ${s} שניות: ${m}` })))); return n;
 }
-async function sendAsk(question, approved, paid) {
-  if (busy) return; busy = true; if (question) X.log('ask', question); const turn = { question: approved?.text || question, note: 'מתחיל…' }, history = S.talk.filter((t) => !t.note).slice(-4).map(({ question, paragraphs, sources, near }) => ({ question, paragraphs, sources, near })); S.talk.push(turn); showTalk();
+async function sendAsk(question, approved, paid, again) {
+  if (busy) return; busy = true; if (question) X.log('ask', question); const turn = { question: again ? `עוד מקורות: ${question}` : approved?.text || question, note: 'מתחיל…' }, past = S.talk.filter((t) => t.root === question && !t.note), more = again ? { seen: past.flatMap((t) => t.seen || []), did: [...new Set(past.flatMap((t) => t.did || []))].slice(-60), said: past.flatMap((t) => t.paragraphs.map((p) => `${p.title || ''}: ${p.text}`)).join('\n').slice(0, 14000) } : null, history = S.talk.filter((t) => !t.note).slice(-3).map(({ question, paragraphs, sources, near }) => ({ question, paragraphs, sources, near })); S.talk.push(turn); showTalk();
   try {
-    const r = await askBot({ question, history, ask: approved?.id, paid }, (t) => { turn.note = t; if (turn.node) turn.node.textContent = t; });
-    if (r.waiting) { turn.note = 'השאלה נשלחה למנהל. כשהוא יאשר, התשובה תחכה לך ב"בקשות".'; await loadAsks(); } else { delete turn.note; Object.assign(turn, r.turn, { question: turn.question }); if (approved) loadAsks(); }
+    const r = await askBot({ question, history, ask: approved?.id, paid, ...(more ? { more, history: [] } : {}) }, (t) => { turn.note = t; if (turn.node) turn.node.textContent = t; });
+    if (r.waiting) { turn.note = 'השאלה נשלחה למנהל. כשהוא יאשר, התשובה תחכה לך ב"בקשות".'; await loadAsks(); } else { delete turn.note; Object.assign(turn, r.turn, { question: turn.question, ...(!S.local && (again || !history.length) ? { root: again ? question : turn.question, more: !!again } : {}) }); if (approved) loadAsks(); }
   } catch (e) { turn.note = e.message; turn.bad = true; if (!S.admin && S.paid && !approved && !paid) turn.retry = question; }
   busy = false; if (S.screen === 'talk') showTalk();
 }

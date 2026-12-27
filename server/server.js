@@ -200,6 +200,7 @@ const api = {
   async 'POST dismiss'(u, q) { admin(u); if (!/^requests\/[\w-]+\.json$/.test(q.file)) throw new Refuse(400, 'בקשה לא תקינה'); await remove('main', q.file); return {}; },
   // שאלה לגמיני. אורח שואל בחינם במפתח החינמי; במפתח בתשלום רק מה שהמנהל אישר
   async 'POST ask'(u, q, { res, req }) {
+    const more = q.more && !LOCAL && Array.isArray(q.more.seen) ? { seen: q.more.seen.slice(0, 1500).map((x) => clean(x, 40)), did: (q.more.did || []).slice(0, 60).map((x) => clean(x, 90)), said: clean(q.more.said, 14000) } : null;
     let question = clean(q.question, 1500), history = thread(q.history), undo = () => {}, pay = u.r === 'admin' && bot.paid();
     if (u.r === 'guest' && (q.ask || q.paid)) {
       if (!bot.paid()) throw new Refuse(503, 'גמיני בתשלום אינו מחובר לאתר');
@@ -216,7 +217,7 @@ const api = {
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     const signal = { aborted: false }; res.on('close', () => { signal.aborted = true; });
     const beat = setInterval(() => res.write('\n'), 15000);
-    try { const step = (t) => res.write(`${JSON.stringify({ step: t })}\n`), turn = LOCAL ? await local.ask(question, history, step, signal) : await bot.ask(question, history, { guest: u.r === 'guest', pay }, step, signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: undefined } })}\n`); }
+    try { const step = (t) => res.write(`${JSON.stringify({ step: t })}\n`), turn = LOCAL ? await local.ask(question, history, step, signal) : await bot.ask(question, history, { guest: u.r === 'guest', pay, more }, step, signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: undefined } })}\n`); }
     catch (e) { undo(); if (u.r === 'guest' && pay) save(); if (!e.code) console.error('ask', e); res.write(`${JSON.stringify({ error: e.code ? e.message : 'התשובה נכשלה. נסה שוב' })}\n`); } finally { clearInterval(beat); res.end(); }
     return null;
   },

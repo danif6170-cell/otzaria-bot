@@ -1,7 +1,7 @@
 // הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
 (function (root) {
   'use strict';
-  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS } = root.BotSettings;
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, MORE_RULES } = root.BotSettings;
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -124,6 +124,12 @@
     required: ['found', 'paragraphs', 'missing', 'near', 'moreRefs', 'moreSearches'],
   };
 
+  // תשובה רחבה, באתר: כותרת לכל פסקה, ורשימת כל שאר המקורות ששייכים לשאלה
+  const WIDE_SCHEMA = JSON.parse(JSON.stringify(ANSWER_SCHEMA));
+  WIDE_SCHEMA.properties.paragraphs.items.properties = Object.assign({ title: { type: 'STRING' } }, WIDE_SCHEMA.properties.paragraphs.items.properties);
+  WIDE_SCHEMA.properties.also = { type: 'ARRAY', items: { type: 'INTEGER' } };
+  WIDE_SCHEMA.required.push('also');
+
   const REPLY_PLAN = `
 הודעת המשתמש היא תגובה לתשובה האחרונה שלך, חלק משיחה עליה. הבן אותה לפי השיחה: "זה", "שם", "מה שאמרת" מתייחסים למה שנאמר.
 המקורות הקודמים יימסרו ממילא. החזר refs ו-searches רק למה שחסר כדי להשיב לו: מקום שהוא מפנה אליו, או עניין חדש שהעלה. בחיפוש כתוב את הנושא במפורש, לפי השיחה.
@@ -192,7 +198,7 @@
       if (cfg.model !== AUTO) return generateWith(cfg.model || DEFAULT_MODEL, cfg, system, contents, schema, signal, job);
       const order = freeOrder(cfg.models, job);
       let last = null, slow = 0;
-      const queue = order.filter((m) => !(resting.get(m) > Date.now()));
+      const queue = order.filter((m) => !(resting.get(m) > Date.now()) && !(job === 'wide' && rankModel(m) === 3)); // למודל הקטן אין מכסה לשאלה עם מאה מקורות
       while (queue.length) {
         const model = queue.shift();
         try { return await generateWith(model, cfg, system, contents, schema, signal, job); } catch (e) {
@@ -213,7 +219,7 @@
 
     async function generateWith(model, cfg, system, contents, schema, signal, job) {
       const request = (thinking) => ({
-        method: 'POST', timeoutMs: job === 'plan' ? 40000 : 75000,
+        method: 'POST', timeoutMs: job === 'plan' ? 40000 : job === 'wide' ? 200000 : 75000,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents,
@@ -438,19 +444,19 @@
         }
         const ids = [...new Set([...(p.sources || []).filter((n) => sources[n - 1]), ...quotes.map((q) => q.source)])];
         if (!ids.length) { removed++; continue; } // אין טענה בלי מקור
-        paragraphs.push({ text: String(p.text || '').trim(), sources: ids, quotes });
+        paragraphs.push(Object.assign({ text: String(p.text || '').trim(), sources: ids, quotes }, p.title ? { title: String(p.title).trim().slice(0, 90) } : {}));
       }
       return { paragraphs, removed };
     }
 
-    const cleanPlan = (refs, searches, eras) => ({
+    const cleanPlan = (refs, searches, eras, wide) => ({
       // מראי מקום אינם מסוננים לפי תקופה, ולכן אינם בשימוש כשנבחרה תקופה.
-      refs: eras.length ? [] : [...new Set(refs || [])].slice(0, 10),
-      searches: (searches || []).map((q) => ({ label: q.label, groups: cleanGroups(q.groups) })).filter((q) => q.groups.length).slice(0, 5),
+      refs: eras.length ? [] : [...new Set(refs || [])].slice(0, wide ? 14 : 10),
+      searches: (searches || []).map((q) => ({ label: q.label, groups: cleanGroups(q.groups) })).filter((q) => q.groups.length).slice(0, wide ? 8 : 5),
     });
 
     async function ask(cfg, question, history, opts) {
-      const { signal, eras = [], onStep = () => {}, reply = false } = opts || {};
+      const { signal, eras = [], onStep = () => {}, reply = false, gather = null, more = null } = opts || {};
       const limit = DEPTHS.includes(cfg.depth) ? cfg.depth : DEFAULT_DEPTH;
       const steps = [];
       const recent = (history || []).slice(reply ? -6 : -3);
@@ -460,8 +466,12 @@
           + (h.sources.length ? '\n(המקורות שהובאו: ' + h.sources.map((s) => s.title).join('; ') + ')' : '') }] },
       ]);
       onStep('מתכנן את החיפוש');
-      const raw = await generate(cfg, PLAN_PROMPT + (reply ? '\n' + REPLY_PLAN : ''), [...past, { role: 'user', parts: [{ text: question }] }], PLAN_SCHEMA, signal, 'plan');
-      const plan = cleanPlan(raw.refs, raw.searches, eras);
+      const raw = await generate(cfg, PLAN_PROMPT + (gather ? '\n\n' + WIDE_PLAN : '') + (reply ? '\n' + REPLY_PLAN : ''), [...past, { role: 'user', parts: [{ text: question + (more ? '\n\nכבר נעשו החיפושים האלה, והמשתמש מבקש עוד חומר. תכנן חיפושים אחרים: זוויות אחרות, לשונות אחרות וספרים אחרים.\n' + more.did.join('; ') : '') }] }], PLAN_SCHEMA, signal, 'plan');
+      const plan = cleanPlan(raw.refs, raw.searches, eras, !!gather);
+      const bring = async (p, have) => {
+        if (!gather) return collect(p, eras, have, limit, signal, onStep, steps);
+        const got = await gather(p, have, onStep, signal, reply); steps.push(...got.steps); return got.sources;
+      };
       let sources = [], answer = { found: false, paragraphs: [] };
       const extra = [LENGTHS[cfg.length] || LENGTHS.medium];
       const quotesOnly = cfg.style === 'quotes' && !reply; // בשיחה חייבים גם ניסוח
@@ -470,13 +480,24 @@
       if (String(cfg.instructions || '').trim()) {
         extra.push('הנחיות המשתמש לסגנון ולדגשים. הן אינן מבטלות את כללים 1 עד 6:\n' + String(cfg.instructions).trim().slice(0, 1500));
       }
-      const respond = async () => {
-        onStep(sources.length ? 'כותב תשובה מתוך ' + sources.length + ' מקורות' : 'מנסח חיפוש אחר');
-        const block = sources.map((s, i) => '[' + (i + 1) + '] ' + (s.reference || s.book) + '\n' + s.text).join('\n\n');
+      if (gather && !reply) extra.splice(0, extra.length, WIDE_RULES);
+      if (more) extra.push(MORE_RULES + '\n' + more.said);
+      const write = (list, job) => {
+        const block = list.map((s, i) => '[' + (i + 1) + '] ' + (s.area ? s.area + ': ' : '') + (s.reference || s.book) + '\n' + s.text).join('\n\n');
         const did = steps.map((s) => s.label + (s.words ? ' (' + s.words + ')' : '')).join('; ');
-        answer = await generate(cfg, ANSWER_PROMPT + '\n\n' + extra.join('\n'),
+        return generate(cfg, ANSWER_PROMPT + '\n\n' + extra.join('\n'),
           [...past, { role: 'user', parts: [{ text: 'השאלה: ' + question + '\n\nחיפושים שכבר נעשו: ' + (did || 'אין') + '\n\nהמקורות:\n' + (block || 'לא נמצא אף קטע.') }] }],
-          ANSWER_SCHEMA, signal, 'answer');
+          gather ? WIDE_SCHEMA : ANSWER_SCHEMA, signal, job);
+      };
+      const respond = async () => {
+        onStep(sources.length ? 'קורא ' + sources.length + ' מקורות וכותב תשובה' : 'מנסח חיפוש אחר');
+        try { answer = await write(sources, gather && sources.length > 40 ? 'wide' : 'answer'); } catch (e) {
+          // המכסה או הזמן לא הספיקו לכל המקורות: עונים מהחשובים שבהם
+          if (!gather || sources.length <= 40 || !['quota', 'timeout', 'server', 'format', 'http'].includes(e.code)) throw e;
+          onStep('העומס גדול, כותב תשובה מהמקורות העיקריים');
+          sources = sources.slice().sort((x, y) => (x.rank || 0) - (y.rank || 0)).slice(0, 32);
+          answer = await write(sources, 'answer');
+        }
         if (!sources.length) answer.found = false;
       };
       // שאלת המשך: קודם מנסים לענות מהמקורות שכבר נמצאו.
@@ -490,7 +511,7 @@
         }
         sources = [...had.values()].slice(0, 40);
         if (sources.length) steps.push({ kind: 'previous', label: 'המקורות שכבר הובאו בשיחה' });
-        if (plan.refs.length || plan.searches.length) sources = (await collect(plan, eras, sources, limit, signal, onStep, steps)).concat(sources);
+        if (plan.refs.length || plan.searches.length) sources = (await bring(plan, sources)).concat(sources);
         if (sources.length) await respond();
       } else if (raw.previous && old.length && !eras.length) {
         sources = old.map((s) => Object.assign({}, s, { reference: s.title }));
@@ -498,26 +519,26 @@
         await respond();
       }
       if (!answer.found && !(reply && sources.length)) {
-        sources = (await collect(plan, eras, sources, limit, signal, onStep, steps)).concat(sources);
+        sources = (await bring(plan, sources)).concat(sources);
         await respond(); // גם בלי מקורות: המודל מקבל הזדמנות לנסח חיפוש אחר
       }
       // שאלה בכמה חלקים: אם חלק נשאר בלי תשובה, מחפשים אותו במיוחד ועונים שוב על הכול.
       const lacking = () => (answer.found ? (answer.missing || []).map((m) => String(m).trim()).filter(Boolean).slice(0, 4) : []);
       const open1 = lacking();
-      if (!answer.found || open1.length) {
+      if (!(more || (gather && answer.found)) && (!answer.found || open1.length)) { // בחיפוש הרחב כל חלקי השאלה כבר חופשו
         const before = { answer, sources };
-        const more = cleanPlan(answer.moreRefs, answer.moreSearches, eras);
-        if (open1.length && !more.refs.length && !more.searches.length) {
-          more.searches = open1.map((m) => ({ label: m, groups: cleanGroups([{ words: [m], optional: false }]).slice(0, 3) })).filter((q) => q.groups.length);
+        const next = cleanPlan(answer.moreRefs, answer.moreSearches, eras);
+        if (open1.length && !next.refs.length && !next.searches.length) {
+          next.searches = open1.map((m) => ({ label: m, groups: cleanGroups([{ words: [m], optional: false }]).slice(0, 3) })).filter((q) => q.groups.length);
         }
         // בלי הצעה מהמודל: אותם חיפושים, עם שתי קבוצות החובה הראשונות בלבד.
-        if (!more.refs.length && !more.searches.length) {
-          more.searches = plan.searches.filter((q) => q.groups.filter((g) => !g.optional).length > 2)
+        if (!next.refs.length && !next.searches.length) {
+          next.searches = plan.searches.filter((q) => q.groups.filter((g) => !g.optional).length > 2)
             .map((q) => ({ label: q.label, groups: q.groups.filter((g) => !g.optional).slice(0, 2) }));
         }
-        if (more.refs.length || more.searches.length) {
+        if (next.refs.length || next.searches.length) {
           onStep(open1.length ? 'משלים: ' + open1.join(', ') : 'מנסה חיפוש נוסף');
-          const found = await collect(more, eras, sources, limit, signal, onStep, steps);
+          const found = await bring(next, sources);
           if (found.length) {
             sources = open1.length ? found.concat(sources) : found.concat(sources).slice(0, limit + 15);
             await respond();
@@ -530,17 +551,19 @@
         checked.paragraphs = checked.paragraphs.filter((p) => p.quotes.length)
           .map((p) => ({ text: '', sources: [...new Set(p.quotes.map((q) => q.source))], quotes: p.quotes }));
       }
-      const view = (s) => ({ id: s.id, type: s.type, bookId: s.bookId, bookUid: s.bookUid, index: s.index, title: s.reference || s.book, text: s.text });
+      const view = (s) => ({ id: s.id, type: s.type, bookId: s.bookId, bookUid: s.bookUid, index: s.index, title: s.reference || s.book, text: s.text, ...(s.area ? { area: s.area } : {}) });
       const used = [...new Set(checked.paragraphs.flatMap((p) => p.sources))];
       const renumber = new Map(used.map((n, i) => [n, i + 1]));
       return {
         question,
         paragraphs: checked.paragraphs.map((p) => ({
+          ...(p.title ? { title: p.title } : {}),
           text: p.text, sources: p.sources.map((n) => renumber.get(n)),
           quotes: p.quotes.map((q) => ({ source: renumber.get(q.source), text: q.text })),
         })),
         sources: used.map((n) => view(sources[n - 1])),
         near: checked.paragraphs.length ? [] : [...new Set(answer.near || [])].filter((n) => sources[n - 1]).slice(0, 4).map((n) => view(sources[n - 1])),
+        ...(gather ? { also: [...new Set(answer.also || [])].filter((n) => sources[n - 1] && !used.includes(n)).map((n) => view(sources[n - 1])), seen: sources.map((s) => s.bookId + '|' + s.index) } : {}),
         missing: checked.paragraphs.length ? lacking() : [],
         removed: checked.removed, scanned: sources.length, steps, model: answer.model || '',
       };

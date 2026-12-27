@@ -144,3 +144,4 @@ mark.ref{background:none;color:var(--main);cursor:pointer;border-bottom:1px dott
 .row1 .pickme{flex:none;width:15px;height:15px;margin:0;margin-inline-end:-3px;accent-color:var(--main);opacity:.45}.row1:hover .pickme,.row1 .pickme:checked{opacity:1}
 #marked{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:14px}#marked[hidden]{display:none}#marked span{flex:1}#marked button{padding:4px 10px;font-size:13px}
 #navBody h3{margin:10px 8px 4px;font-size:14px;color:var(--main)}
+.talk h3{font-size:16px;color:var(--main);margin:22px 0 2px}.talk .srcs{margin-top:12px}.talk .srcs h4{margin:14px 0 4px;font-size:14px;color:var(--main)}.talk .srcs>summary{font-weight:600}.talk .srcs .hit span{display:block;font-size:17px}.talk>div>.tonal{margin:14px 0}
