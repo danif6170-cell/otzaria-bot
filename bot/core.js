@@ -1,7 +1,7 @@
 // הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
 (function (root) {
   'use strict';
-  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, MORE_RULES } = root.BotSettings;
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, PART_RULES, MERGE_RULES, MORE_RULES } = root.BotSettings;
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -130,6 +130,8 @@
   WIDE_SCHEMA.properties.also = { type: 'ARRAY', items: { type: 'INTEGER' } };
   WIDE_SCHEMA.required.push('also');
 
+  const MERGE_SCHEMA = { type: 'OBJECT', properties: { groups: { type: 'ARRAY', items: { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['items'] } } }, required: ['groups'] };
+
   const REPLY_PLAN = `
 הודעת המשתמש היא תגובה לתשובה האחרונה שלך, חלק משיחה עליה. הבן אותה לפי השיחה: "זה", "שם", "מה שאמרת" מתייחסים למה שנאמר.
 המקורות הקודמים יימסרו ממילא. החזר refs ו-searches רק למה שחסר כדי להשיב לו: מקום שהוא מפנה אליו, או עניין חדש שהעלה. בחיפוש כתוב את הנושא במפורש, לפי השיחה.
@@ -196,9 +198,9 @@
 
     async function generate(cfg, system, contents, schema, signal, job) {
       if (cfg.model !== AUTO) return generateWith(cfg.model || DEFAULT_MODEL, cfg, system, contents, schema, signal, job);
-      const order = freeOrder(cfg.models, job);
+      const order = freeOrder(cfg.models, job === 'part' && cfg.fast ? 'plan' : job); // בחינם החלקים נקראים במודל המהיר, שהמכסה שלו גדולה
       let last = null, slow = 0;
-      const queue = order.filter((m) => !(resting.get(m) > Date.now()) && !(job === 'wide' && rankModel(m) === 3)); // למודל הקטן אין מכסה לשאלה עם מאה מקורות
+      const queue = order.filter((m) => !(resting.get(m) > Date.now()));
       while (queue.length) {
         const model = queue.shift();
         try { return await generateWith(model, cfg, system, contents, schema, signal, job); } catch (e) {
@@ -219,7 +221,7 @@
 
     async function generateWith(model, cfg, system, contents, schema, signal, job) {
       const request = (thinking) => ({
-        method: 'POST', timeoutMs: job === 'plan' ? 40000 : job === 'wide' ? 200000 : 75000,
+        method: 'POST', timeoutMs: job === 'plan' ? 40000 : job === 'part' ? 110000 : 75000,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents,
@@ -482,22 +484,40 @@
       }
       if (gather && !reply) extra.splice(0, extra.length, WIDE_RULES);
       if (more) extra.push(MORE_RULES + '\n' + more.said);
-      const write = (list, job) => {
+      const write = (list, job, note) => {
         const block = list.map((s, i) => '[' + (i + 1) + '] ' + (s.area ? s.area + ': ' : '') + (s.reference || s.book) + '\n' + s.text).join('\n\n');
         const did = steps.map((s) => s.label + (s.words ? ' (' + s.words + ')' : '')).join('; ');
-        return generate(cfg, ANSWER_PROMPT + '\n\n' + extra.join('\n'),
+        return generate(cfg, ANSWER_PROMPT + '\n\n' + extra.join('\n') + (note ? '\n' + note : ''),
           [...past, { role: 'user', parts: [{ text: 'השאלה: ' + question + '\n\nחיפושים שכבר נעשו: ' + (did || 'אין') + '\n\nהמקורות:\n' + (block || 'לא נמצא אף קטע.') }] }],
           gather ? WIDE_SCHEMA : ANSWER_SCHEMA, signal, job);
       };
+      // הרבה מקורות: כל חלק נקרא לבדו ובעיון, במקביל, ואחר כך הפסקאות מסודרות והכפילויות מאוחדות
+      const inParts = async () => {
+        const n = Math.ceil(sources.length / 28), size = Math.ceil(sources.length / n), jobs = []; let done = 0, last = null;
+        for (let k = 0; k < n; k++) {
+          const from = k * size;
+          jobs.push(write(sources.slice(from, from + size), 'part', PART_RULES + '\nזה חלק ' + (k + 1) + ' מתוך ' + n + '.').then((a) => {
+            const up = (l) => (l || []).filter((x) => x >= 1 && x <= size).map((x) => x + from);
+            return Object.assign(a, { also: up(a.also), near: up(a.near), paragraphs: (a.found ? a.paragraphs || [] : []).map((p) => Object.assign(p, { sources: up(p.sources), quotes: (p.quotes || []).filter((q) => q.source >= 1 && q.source <= size).map((q) => ({ source: q.source + from, text: q.text })) })) });
+          }).catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; last = e; return null; }).then((a) => { onStep('קורא וכותב: ' + (++done) + ' מתוך ' + n + ' חלקים'); return a; }));
+        }
+        const got = (await Promise.all(jobs)).filter(Boolean); if (!got.length) throw last;
+        let list = got.flatMap((a) => a.paragraphs);
+        if (list.length > 3) try {
+          onStep('מסדר את התשובה ומאחד כפילויות');
+          const r = await generate(cfg, MERGE_RULES, [{ role: 'user', parts: [{ text: 'השאלה: ' + question + '\n\n' + list.map((p, i) => '[' + (i + 1) + '] ' + (p.title || '') + ': ' + p.text).join('\n') }] }], MERGE_SCHEMA, signal, 'plan');
+          const left = new Set(list.keys()), out = [];
+          for (const g of r.groups || []) {
+            const ids = (g.items || []).map((x) => x - 1).filter((x) => left.has(x)); if (!ids.length) continue; ids.forEach((x) => left.delete(x));
+            const all = ids.map((x) => list[x]); out.push(Object.assign({}, all[0], { sources: [...new Set(all.flatMap((p) => p.sources))], quotes: all.flatMap((p) => p.quotes).slice(0, 4) }));
+          }
+          list = out.concat([...left].map((x) => list[x]));
+        } catch (e) { if (e.code === 'aborted') throw e; }
+        return { found: list.length > 0, paragraphs: list, also: got.flatMap((a) => a.also), near: got.flatMap((a) => a.near).slice(0, 4), missing: [], moreRefs: got[0].moreRefs, moreSearches: got[0].moreSearches, model: got[0].model };
+      };
       const respond = async () => {
         onStep(sources.length ? 'קורא ' + sources.length + ' מקורות וכותב תשובה' : 'מנסח חיפוש אחר');
-        try { answer = await write(sources, gather && sources.length > 40 ? 'wide' : 'answer'); } catch (e) {
-          // המכסה או הזמן לא הספיקו לכל המקורות: עונים מהחשובים שבהם
-          if (!gather || sources.length <= 40 || !['quota', 'timeout', 'server', 'format', 'http'].includes(e.code)) throw e;
-          onStep('העומס גדול, כותב תשובה מהמקורות העיקריים');
-          sources = sources.slice().sort((x, y) => (x.rank || 0) - (y.rank || 0)).slice(0, 32);
-          answer = await write(sources, 'answer');
-        }
+        answer = gather && !reply && sources.length > 40 ? await inParts() : await write(sources, gather ? 'part' : 'answer');
         if (!sources.length) answer.found = false;
       };
       // שאלת המשך: קודם מנסים לענות מהמקורות שכבר נמצאו.

@@ -36,8 +36,8 @@ export async function ask(question, history, { guest, pay, more }, onStep, signa
   const bot = window.OtzariaBot.createBot(call);
   const key = pay ? PAID_KEY : FREE_KEY; let k = known.get(key);
   if (!k || Date.now() - k.at > 864e5) known.set(key, k = { models: await bot.listModels(key), at: Date.now() });
-  const wide = async (plan, have, step, sig, reply) => gather({ ...plan, seen: [...(more?.seen || []), ...have.map((s) => `${s.bookId}|${s.index}`)], allow, most: reply ? 45 : pay ? 115 : 85, scanned: reply ? 12 : pay ? 40 : 25 }, step, sig);
-  const turn = await bot.ask({ key, model: 'auto', models: k.models, style: '', depth: 0 }, question, more ? [] : history, { onStep, signal, reply: !more && history.length > 0, gather: wide, more });
+  const wide = async (plan, have, step, sig, reply) => gather({ ...plan, seen: [...(more?.seen || []), ...have.map((s) => `${s.bookId}|${s.index}`)], allow, most: reply ? 45 : 120, scanned: reply ? 12 : 40 }, step, sig);
+  const turn = await bot.ask({ key, model: 'auto', models: k.models, style: '', depth: 0, fast: !pay }, question, more ? [] : history, { onStep, signal, reply: !more && history.length > 0, gather: wide, more });
   for (const p of turn.paragraphs) for (const q of p.quotes) q.text = await original(q.text, turn.sources[q.source - 1]).catch(() => q.text);
   for (const s of turn.also || []) if (s.text.length > 420) s.text = `${s.text.slice(0, s.text.lastIndexOf(' ', 420))}…`;
   if (turn.also) { const order = [...new Set(turn.also.map((s) => s.area))]; turn.also.sort((a, b) => order.indexOf(a.area) - order.indexOf(b.area)); }

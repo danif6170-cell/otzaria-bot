@@ -2,6 +2,7 @@
 const REPO = process.env.BOOKS_REPO || 'danif6170-cell/otzaria-books';
 const API = (process.env.GITHUB_API || 'https://api.github.com') + `/repos/${REPO}`;
 const KEY = (process.env.BOOKS_KEY || '').trim();
+import { gunzipSync } from 'node:zlib';
 import * as disk from './disk.js'; // המהדורה שעל ההארד דיסק קוראת הכול מהכונן
 const LOCAL = !!process.env.BOOKS_DIR;
 export class GitError extends Error { constructor(status) { super(status === 401 ? 'מפתח המאגר אינו פעיל' : status === 404 ? 'לא נמצא' : status === 501 ? 'הפעולה הזאת נעשית באתר, ולא במהדורה שעל ההארד דיסק' : `גיטהאב ענה בשגיאה ${status}`); this.status = status; } }
@@ -19,7 +20,24 @@ export async function gh(path, { method = 'GET', body, raw } = {}) {
     throw new GitError(r.status);
   }
 }
-export const file = async (ref, path) => LOCAL ? disk.file(ref, path) : Buffer.from(await (await gh(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { raw: true })).arrayBuffer());
+// הספרים, האינדקס והקישורים ארוזים גם בקובץ אחד גדול בגרסה offline. קריאה של קטע מתוכו מהירה, ואינה נספרת במכסת הבקשות של גיטהאב.
+// שם החבילה הוא מספר הגרסה של הענף, ולכן חבילה שאינה מעודכנת אינה בשימוש
+const packs = new Map(), PACKED = new Set(['texts', 'index', 'links']);
+async function pack(ref) {
+  const old = packs.get(ref); if (old && Date.now() < old.until) return old.map;
+  const map = (async () => {
+    const [all, head] = await Promise.all([assets('offline'), gh(`/commits/${ref}`).then((r) => r.json())]), name = `${ref}-${head.sha.slice(0, 10)}`, body = all.get(`${name}.pack`), list = all.get(`${name}.list.gz`); if (!body || !list) return null;
+    const now = await old?.map.catch(() => null); if (now?.id === body.id) return now; const m = new Map();
+    for (const l of gunzipSync(await range(list.id, 0, list.size)).toString('utf8').split('\n')) { const [path, from, size] = l.split('\t'); if (Number(size)) m.set(path, [Number(from), Number(size)]); }
+    m.id = body.id; return m;
+  })().catch((e) => { console.error('pack', ref, e.message); return null; });
+  packs.set(ref, { map, until: Date.now() + 18e5 }); return map;
+}
+export async function file(ref, path) {
+  if (LOCAL) return disk.file(ref, path);
+  if (PACKED.has(ref)) { const m = await pack(ref), x = m?.get(path); if (x) try { return await range(m.id, x[0], x[1]); } catch (e) { console.error('range', ref, e.message); } }
+  return Buffer.from(await (await gh(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { raw: true })).arrayBuffer());
+}
 export async function put(ref, path, text, message) {
   if (LOCAL) return disk.put(ref, path, text);
   for (let i = 0; ; i++) {

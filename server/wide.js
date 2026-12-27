@@ -3,7 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { bare, cut, library, line, packed, plain, resolve, search, spellings, spots, where } from './library.js';
 import * as scans from './scans.js';
 const flat = async (id, n) => bare(await line(id, n)).normalize('NFC').replace(/[\u0591-\u05bd\u05bf-\u05c7]/g, '').replace(/\s+/g, ' ').trim();
-const TOPS = ['תנך', 'משנה', 'תוספתא', 'תלמוד בבלי', 'תלמוד ירושלמי', 'מדרש', 'הלכה', 'שות', 'מחשבת ישראל', 'ספרי מוסר', 'חסידות', 'קבלה'];
+const TOPS = ['משנה', 'תוספתא', 'תלמוד בבלי', 'תלמוד ירושלמי', 'מדרש', 'הלכה', 'שות', 'תנך', 'מחשבת ישראל', 'ספרי מוסר', 'חסידות', 'קבלה'];
 let areas; // לאיזה מדור שייך כל ספר, כדי שהתשובה לא תבוא ממדור אחד
 const area = async (book) => { if (!areas) { const { cats } = JSON.parse(gunzipSync(await packed('texts', 'library.gz'))), m = new Map(cats.map((c) => [c[0], c])); areas = new Map(cats.map((c) => { let x = c; while (m.get(x[1])) x = m.get(x[1]); return [c[0], plain(x[2])]; })); } return areas.get(book.cat) || ''; };
 // החלק של הקטע שבו מילות החיפוש סמוכות זו לזו, והציון שלו
@@ -40,6 +40,12 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
   const { byTitle } = await library(), old = new Set(seen), found = new Map(), steps = [], stop = () => { if (signal.aborted) throw Object.assign(new Error('הפעולה נעצרה'), { code: 'aborted' }); };
   const plans = searches.map((s) => s.groups.map((g) => [...new Set(g.words.flatMap((w) => (/\s/.test(w) ? [w] : [w, ...spellings(w).slice(1, 4)])))])), need = searches.map((s, i) => plans[i].filter((_, k) => !s.groups[k].optional));
   const key = (id, n) => `${id}|${n}`, put = (h, more = 0) => { const k = key(h.book.id, h.index); if (old.has(k) || !allow(h.book)) return; const x = found.get(k) || { ...h, bonus: 0 }; x.bonus = Math.max(x.bonus, more); found.set(k, x); return x; };
+  // היברובוקס נבדק במקביל, כי רוב הזמן שם הוא המתנה לרשת
+  const hb = new Map(), some = Math.min(3, plans.length), end = Date.now() + 80000, scansDone = !scanned ? null : (async () => {
+    for (let i = 0; i < some && Date.now() < end && !signal.aborted; i++) try {
+      const r = await scans.search(need[i], { limit: 60, key: `w${JSON.stringify(need[i])}` }); r.hits.forEach((h, k) => { const id = `${h.book}|${h.page}`; if (!old.has(`hb-${id}`)) { const x = hb.get(id) || { ...h, n: 0 }; x.n += 1 / (8 + k); hb.set(id, x); } }); steps.push({ kind: 'search', label: `היברובוקס: ${searches[i].label}`, total: r.total });
+    } catch (e) { console.error('wide hb', e.message); }
+  })();
   const began = Date.now(); for (const ref of refs) { stop(); const [h] = await resolve(ref).catch(() => []); if (h) put({ ...h, page: true }, 1.2); steps.push({ kind: 'ref', label: ref, found: !!h }); }
   for (let i = 0; i < plans.length; i++) {
     stop(); onStep(`מחפש באוצריא: ${searches[i].label || plans[i][0][0]} (${i + 1} מתוך ${plans.length})`); let total = 0;
@@ -62,12 +68,8 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
     out.push({ id: h.book.id, type: 'text', bookId: h.book.id, bookUid: `id:${h.book.id}`, index: h.index, area: h.area, reference: await where(h.book, h.index), text: h.text }); books.set(h.book.id, n + 1); sections.set(h.area, (sections.get(h.area) || 0) + 1);
     for (const x of pool) if (x.book.id === h.book.id) x.now *= 0.8; else if (x.area === h.area) x.now *= 0.985;
   }
-  // היברובוקס: מהדורות של ספרים שכבר יש באוצריא אינן מובאות שוב
-  const hb = new Map(), end = Date.now() + 60000;
-  for (let i = 0; i < Math.min(4, plans.length) && scanned && Date.now() < end; i++) {
-    stop(); onStep(`מחפש בכל היברובוקס: ${searches[i].label || plans[i][0][0]} (${i + 1} מתוך ${Math.min(4, plans.length)})`);
-    try { const r = await scans.search(need[i], { limit: 60, key: `w${JSON.stringify(need[i])}` }); r.hits.forEach((h, k) => { const id = `${h.book}|${h.page}`; if (!old.has(`hb-${id}`)) { const x = hb.get(id) || { ...h, n: 0 }; x.n += 1 / (8 + k); hb.set(id, x); } }); steps.push({ kind: 'search', label: `היברובוקס: ${searches[i].label}`, total: r.total }); } catch (e) { console.error('wide hb', e.message); }
-  }
+  if (scansDone) { onStep('משלים את החיפוש בהיברובוקס'); await scansDone; stop(); }
+  // מהדורות של ספרים שכבר יש באוצריא אינן מובאות שוב
   const pages = [...hb.values()].map((h) => { const f = focus(h.text.normalize('NFC'), plans, size + 150); return { ...h, text: f.text, near: f.score, score: f.score + h.n }; }).filter((h) => h.near >= 0.75).sort((a, b) => b.score - a.score), per = new Map(); let n = 0;
   for (const h of pages) { if (n >= scanned) break; const [title, by] = await hbBook(h.book) || ['']; const r = root(title); if (!title || byTitle.has(r) || (per.get(r) || 0) >= 2 || /^(תלמוד בבלי|שס|משניות|סידור|מחזור)/.test(r) || same(h.text)) continue; per.set(r, (per.get(r) || 0) + 1); n++; out.push({ id: h.book, type: 'external', bookId: `hb-${h.book}`, bookUid: `hb-${h.book}`, index: h.page, area: 'היברובוקס', reference: [title, author(by), `עמוד ${h.page}`].filter(Boolean).join(', '), text: h.text }); }
   out.forEach((s, i) => { s.rank = s.type === 'external' ? 20 + i / 4 : i; }); const place = (s) => { const k = TOPS.indexOf(s.area); return s.type === 'external' ? 99 : k < 0 ? 50 : k; };
