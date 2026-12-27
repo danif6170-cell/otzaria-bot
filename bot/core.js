@@ -460,7 +460,7 @@
     const cleanPlan = (refs, searches, eras, wide) => ({
       // מראי מקום אינם מסוננים לפי תקופה, ולכן אינם בשימוש כשנבחרה תקופה.
       refs: eras.length ? [] : [...new Set(refs || [])].slice(0, wide ? 14 : 10),
-      searches: (searches || []).map((q) => ({ label: q.label, groups: cleanGroups(q.groups) })).filter((q) => q.groups.length).slice(0, wide ? 8 : 5),
+      searches: (searches || []).map((q) => ({ label: q.label, groups: cleanGroups(q.groups) })).filter((q) => q.groups.length).slice(0, wide ? 10 : 5),
     });
 
     async function ask(cfg, question, history, opts) {
@@ -500,20 +500,27 @@
       };
       // הרבה מקורות: כל מקור נקרא לבדו ונשאל מה הוא אומר על השאלה, ואחר כך הדברים מסודרים לפי רעיונות
       const readAll = async () => {
-        const n = Math.ceil(sources.length / 20), size = Math.ceil(sources.length / n), jobs = []; let done = 0, last = null;
-        for (let k = 0; k < n; k++) {
-          const from = k * size, part = sources.slice(from, from + size);
-          const text = 'השאלה: ' + marks(question) + '\n\nהקטעים:\n' + marks(part.map((s, i) => '[' + (i + 1) + '] ' + (s.reference || s.book) + '\n' + s.text).join('\n\n'));
-          jobs.push(generate(cfg, EACH_RULES + (more ? '\n' + MORE_RULES + '\n' + more.said : ''), [{ role: 'user', parts: [{ text }] }], EACH_SCHEMA, signal, 'part')
-            .then((a) => ({ model: a.model, items: (a.items || []).filter((x) => part[x.n - 1]).map((x) => Object.assign(x, { n: x.n + from })) }))
-            .catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; last = e; return null; })
-            .then((a) => { onStep('קורא את המקורות אחד אחד (' + Math.min(sources.length, ++done * size) + ' מתוך ' + sources.length + ')'); return a; }));
-        }
-        const got = (await Promise.all(jobs)).filter(Boolean); if (!got.length) throw last;
-        const seenN = new Set(), all = got.flatMap((a) => a.items).filter((x) => !seenN.has(x.n) && seenN.add(x.n));
+        const all = new Map(); let done = 0, last = null, model = '';
+        // המודל מדלג לפעמים על קטעים, או שחלק מן הבקשות נכשל. מה שלא נענה נשאל שוב, בחלקים קטנים יותר
+        const round = async (list, size) => {
+          const n = Math.ceil(list.length / size), per = Math.ceil(list.length / n), parts = Array.from({ length: n }, (_, k) => list.slice(k * per, (k + 1) * per));
+          await Promise.all(parts.map(async (part) => {
+            const text = 'השאלה: ' + marks(question) + '\n\nהקטעים (' + part.length + '):\n' + marks(part.map((k, i) => '[' + (i + 1) + '] ' + (sources[k].reference || sources[k].book) + '\n' + sources[k].text).join('\n\n'));
+            try {
+              const a = await generate(cfg, EACH_RULES + (more ? '\n' + MORE_RULES + '\n' + more.said : ''), [{ role: 'user', parts: [{ text }] }], EACH_SCHEMA, signal, 'part'); model = model || a.model;
+              for (const x of a.items || []) { const k = part[x.n - 1]; if (k != null && !all.has(k)) { all.set(k, Object.assign(x, { n: k + 1 })); done++; } }
+            } catch (e) { if (['aborted', 'key'].includes(e.code)) throw e; last = e; }
+            onStep('קורא את המקורות אחד אחד (' + done + ' מתוך ' + sources.length + ')');
+          }));
+        };
+        await round(sources.map((_, i) => i), 20);
+        const left1 = sources.map((_, i) => i).filter((i) => !all.has(i)); if (left1.length) await round(left1, 10);
+        if (!all.size) throw last;
+        const items = [...all.values()], count = (k) => items.filter((x) => x.kind === k).length;
+        steps.push({ kind: 'read', label: 'נקראו ' + items.length + ' מתוך ' + sources.length + (left1.length ? ' (' + left1.length + ' בסיבוב שני)' : '') + ': עונים ' + (count('main') + count('new')) + ', מביאים ' + count('cites') + ', נושא אחר ' + count('other') });
         const hebrew = (t) => (t.match(/[א-ת]/g) || []).length > (t.match(/[a-z]/gi) || []).length * 2;
-        let told = all.filter((x) => (x.kind === 'main' || x.kind === 'new') && hebrew(whole(x.says))).sort((a, b) => (a.kind !== 'main') - (b.kind !== 'main') || a.n - b.n);
-        const also = all.filter((x) => x.kind === 'cites').map((x) => x.n), one = (x, title) => Object.assign({ part: true, text: x.says, sources: [x.n], quotes: x.quote ? [{ source: x.n, text: x.quote }] : [] }, title ? { title } : {});
+        let told = items.filter((x) => (x.kind === 'main' || x.kind === 'new') && hebrew(whole(x.says))).sort((a, b) => (a.kind !== 'main') - (b.kind !== 'main') || a.n - b.n);
+        const also = items.filter((x) => x.kind === 'cites').map((x) => x.n), one = (x, title) => Object.assign({ part: true, text: x.says, sources: [x.n], quotes: x.quote ? [{ source: x.n, text: x.quote }] : [] }, title ? { title } : {});
         let paragraphs = null;
         if (told.length > 2) try {
           onStep('מסדר ' + told.length + ' מקורות לפי הטעמים');
@@ -524,7 +531,7 @@
           also.push(...[...drop].filter((i) => told[i - 1]).map((i) => told[i - 1].n));
         } catch (e) { if (e.code === 'aborted') throw e; paragraphs = null; }
         paragraphs = paragraphs || told.map((x) => one(x));
-        return { found: paragraphs.length > 0, paragraphs, also, near: also.slice(0, 4), missing: [], moreRefs: [], moreSearches: [], model: got[0].model };
+        return { found: paragraphs.length > 0, paragraphs, also, near: also.slice(0, 4), missing: [], moreRefs: [], moreSearches: [], model };
       };
       const respond = async () => {
         onStep(sources.length ? 'קורא ' + sources.length + ' מקורות וכותב תשובה' : 'מנסח חיפוש אחר');

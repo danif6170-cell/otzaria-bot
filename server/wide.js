@@ -9,13 +9,13 @@ let areas; // לאיזה מדור שייך כל ספר, כדי שהתשובה ל
 const area = async (book) => { if (!areas) { const { cats } = JSON.parse(gunzipSync(await packed('texts', 'library.gz'))), m = new Map(cats.map((c) => [c[0], c])); areas = new Map(cats.map((c) => { let x = c; while (m.get(x[1])) x = m.get(x[1]); return [c[0], plain(x[2])]; })); } return areas.get(book.cat) || ''; };
 // החלק של הקטע שבו מילות החיפוש סמוכות זו לזו, והציון שלו
 function focus(text, plans, size) {
-  const words = cut(text); let best = { score: 0, at: 0 };
-  for (const groups of plans) {
+  const words = cut(text); let best = { score: 0, at: 0, plan: -1 };
+  for (const [p, groups] of plans.entries()) {
     const at = groups.flatMap((g, k) => spots(words, g, false).map(([i]) => [i, k])).sort((a, b) => a[0] - b[0]);
-    for (let i = 0; i < at.length; i++) { const seen = new Set([at[i][1]]); let v = 1; for (let j = i + 1; j < at.length && at[j][0] - at[i][0] < 45; j++) if (!seen.has(at[j][1])) { seen.add(at[j][1]); v += at[j][0] - at[i][0] < 15 ? 1 : 0.7; } v = (v / groups.length) * (0.7 + 0.1 * Math.min(4, groups.length)); if (v > best.score) best = { score: v, at: at[i][0] }; }
+    for (let i = 0; i < at.length; i++) { const seen = new Set([at[i][1]]); let v = 1; for (let j = i + 1; j < at.length && at[j][0] - at[i][0] < 45; j++) if (!seen.has(at[j][1])) { seen.add(at[j][1]); v += at[j][0] - at[i][0] < 15 ? 1 : 0.7; } v = (v / groups.length) * (0.7 + 0.1 * Math.min(4, groups.length)); if (v > best.score) best = { score: v, at: at[i][0], plan: p }; }
   }
   if (text.length > size) { const part = best.at / (words.length || 1); let from = Math.max(0, Math.min(text.length - size, Math.floor(text.length * part) - Math.floor(size * 0.35))); if (from) from = text.indexOf(' ', from) + 1; const end = from + size >= text.length ? text.length : text.lastIndexOf(' ', from + size); text = text.slice(from, end); }
-  return { score: best.score, text };
+  return { score: best.score, text, plan: best.plan };
 }
 const linkKinds = async () => JSON.parse(await packed('links', 'kinds.json'));
 // המפרשים שעל השורה, והספרים שהביאו אותה
@@ -56,7 +56,7 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
     const n = await run(need[i]); const late = Date.now() - began > 60000; if (!late && need[i].length < plans[i].length) await run(plans[i]); if (!late && n < 25 && need[i].length > 2) await run(need[i], { loose: true });
     steps.push({ kind: 'search', label: searches[i].label, total });
   }
-  const score = async (h) => { h.full ??= await flat(h.book.id, h.index); const f = focus(h.full, plans, size); h.area ??= await area(h.book); h.score = f.score * (h.book.basic >= 7 ? 1.25 : h.book.basic ? 1.1 : 1) + h.bonus; h.text = f.text; return h; };
+  const score = async (h) => { h.full ??= await flat(h.book.id, h.index); const f = focus(h.full, plans, size); h.area ??= await area(h.book); h.score = f.score * (h.book.basic >= 7 ? 1.25 : h.book.basic ? 1.1 : 1) + h.bonus; h.text = f.text; h.plan = f.plan; return h; };
   onStep(`קורא ${found.size} קטעים מספרי אוצריא`); stop(); await deep([...found.values()], 24, score);
   // סביב המקומות המרכזיים: מפרשים, ומי שהביא את הדברים
   const heart = [...found.values()].sort((a, b) => b.score - a.score).filter((h) => h.book.basic >= 7 || /^(משנה|תלמוד|תנך|הלכה|מדרש)/.test(h.area)).slice(0, 10), fresh = [];
@@ -69,7 +69,7 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
     let b = 0; for (let i = 1; i < pool.length; i++) if (pool[i].now > pool[b].now) b = i; const h = pool.splice(b, 1)[0], n = books.get(h.book.id) || 0; if (n >= 4) continue; if (!h.page && same(h.full.slice(0, 900))) continue;
     if (h.page || h.full.length < 260) { let t = h.page ? h.full : h.text, k = h.index + 1; const max = h.page ? 2600 : 420; for (; t.length < max && k < h.index + (h.page ? 25 : 3); k++) { const x = await flat(h.book.id, k).catch(() => ''); if (h.page && /^דף [א-ת"']{1,6} ?[.:]?$/.test(x)) break; t += ` ${x}`; } h.text = t.slice(0, max + 400); }
     out.push({ id: h.book.id, type: 'text', bookId: h.book.id, bookUid: `id:${h.book.id}`, index: h.index, area: h.area, reference: await where(h.book, h.index), text: h.text }); books.set(h.book.id, n + 1); sections.set(h.area, (sections.get(h.area) || 0) + 1);
-    for (const x of pool) if (x.book.id === h.book.id) x.now *= 0.8; else if (x.area === h.area) x.now *= 0.985;
+    for (const x of pool) if (x.book.id === h.book.id) x.now *= 0.8; else x.now *= (x.area === h.area ? 0.985 : 1) * (x.plan === h.plan ? 0.985 : 1); // גם חיפוש אחד לא ידחק את האחרים
   }
   if (scansDone) { onStep('משלים את החיפוש בהיברובוקס'); await scansDone; stop(); }
   // מהדורות של ספרים שכבר יש באוצריא אינן מובאות שוב
