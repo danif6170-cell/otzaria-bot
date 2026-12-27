@@ -2,6 +2,7 @@
 import { gunzipSync } from 'node:zlib';
 import { bare, cut, library, line, packed, plain, resolve, search, spellings, spots, where } from './library.js';
 import * as scans from './scans.js';
+import { similar } from './words.js';
 const flat = async (id, n) => bare(await line(id, n)).normalize('NFC').replace(/[\u0591-\u05bd\u05bf-\u05c7]/g, '').replace(/\s+/g, ' ').trim();
 const TOPS = ['משנה', 'תוספתא', 'תלמוד בבלי', 'תלמוד ירושלמי', 'מדרש', 'הלכה', 'שות', 'תנך', 'מחשבת ישראל', 'ספרי מוסר', 'חסידות', 'קבלה'];
 let areas; // לאיזה מדור שייך כל ספר, כדי שהתשובה לא תבוא ממדור אחד
@@ -42,7 +43,9 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
   const key = (id, n) => `${id}|${n}`, put = (h, more = 0) => { const k = key(h.book.id, h.index); if (old.has(k) || !allow(h.book)) return; const x = found.get(k) || { ...h, bonus: 0 }; x.bonus = Math.max(x.bonus, more); found.set(k, x); return x; };
   // היברובוקס נבדק במקביל, כי רוב הזמן שם הוא המתנה לרשת
   const hb = new Map(), some = Math.min(3, plans.length), end = Date.now() + 80000, scansDone = !scanned ? null : (async () => {
-    for (let i = 0; i < some && Date.now() < end && !signal.aborted; i++) try {
+    // בהיברובוקס מחפשים את החיפושים עם המילים הנדירות ביותר. חיפוש של מילים נפוצות מחזיר שם רק עמודים שאינם קשורים
+    const rare = await Promise.all(need.map(async (groups, i) => { let v = 0; for (const g of groups) { let n = 1; for (const w of g.slice(0, 4)) n += /\s/.test(w) ? 50 : (await similar(w).catch(() => null))?.count || 0; v += Math.max(0, 14 - Math.log2(n)); } return [groups.length > 1 ? v : v / 2, i]; }));
+    for (const [, i] of rare.sort((a, b) => b[0] - a[0]).slice(0, some)) if (Date.now() < end && !signal.aborted) try {
       const r = await scans.search(need[i], { limit: 60, key: `w${JSON.stringify(need[i])}` }); r.hits.forEach((h, k) => { const id = `${h.book}|${h.page}`; if (!old.has(`hb-${id}`)) { const x = hb.get(id) || { ...h, n: 0 }; x.n += 1 / (8 + k); hb.set(id, x); } }); steps.push({ kind: 'search', label: `היברובוקס: ${searches[i].label}`, total: r.total });
     } catch (e) { console.error('wide hb', e.message); }
   })();

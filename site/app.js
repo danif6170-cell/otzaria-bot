@@ -92,7 +92,8 @@ function showTalk() {
   const box = el('textarea', { placeholder: S.talk.length ? 'המשך על התשובה, או שאל שאלה חדשה' : 'מה תרצה לברר?', maxLength: 1500 }), go = el('button', { className: 'main', textContent: 'שאל', disabled: busy }), pro = !S.admin && S.paid ? el('button', { textContent: 'בקש בתשלום', title: 'השאלה תישלח לאישור המנהל, ואחרי האישור תיענה בגמיני בתשלום', disabled: busy, onclick: () => { if (box.value.trim()) sendAsk(box.value.trim(), null, true); } }) : '';
   go.onclick = () => { if (box.value.trim()) sendAsk(box.value.trim()); }; box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go.click(); } };
   screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.local ? [el('p', { className: 'soft', textContent: 'המודל רץ על המחשב הזה, בלי אינטרנט. הוא מביא את לשון המקורות שעונים על השאלה, ועלול לטעות בבחירה. מספר ליד קטע פותח את הספר במקום.' })] : S.admin ? [] : [el('p', { textContent: S.paid ? 'השאלות כאן בגמיני החינמי, בלי אישור. לתשובה בגמיני בתשלום נשלחת בקשה למנהל.' : 'השאלות כאן בגמיני החינמי.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go, pro), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
-  $('home').scrollTop = $('home').scrollHeight; box.focus();
+  $('home').scrollTop = $('home').scrollHeight; box.focus({ preventScroll: true });
+  if (S.talk.at(-1)?.root && !S.talk.at(-1).note) [...$('home').querySelectorAll('.said')].at(-1)?.scrollIntoView({ block: 'start' }); // תשובה ארוכה נפתחת בתחילתה
 }
 const AREAS = { תנך: 'תנ"ך ומפרשיו', 'תלמוד בבלי': 'ש"ס ומפרשיו', 'תלמוד ירושלמי': 'ירושלמי ומפרשיו', משנה: 'משנה ומפרשיה', מדרש: 'מדרשים', שות: 'שו"ת', 'מחשבת ישראל': 'מחשבה', 'ספרי מוסר': 'מוסר' };
 function renderTurn(t) {
