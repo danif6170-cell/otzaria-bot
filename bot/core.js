@@ -1,7 +1,7 @@
 // הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
 (function (root) {
   'use strict';
-  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, PART_RULES, MERGE_RULES, MORE_RULES } = root.BotSettings;
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, PART_RULES, EACH_RULES, MERGE_RULES, MORE_RULES } = root.BotSettings;
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -502,9 +502,19 @@
         const n = Math.ceil(sources.length / 28), size = Math.ceil(sources.length / n), jobs = []; let done = 0, last = null;
         for (let k = 0; k < n; k++) {
           const from = k * size;
-          jobs.push(write(sources.slice(from, from + size), 'part', PART_RULES + '\nזה חלק ' + (k + 1) + ' מתוך ' + n + '.').then((a) => {
-            const up = (l) => (l || []).filter((x) => x >= 1 && x <= size).map((x) => x + from);
-            return Object.assign(a, { also: up(a.also), near: up(a.near), paragraphs: (a.found ? a.paragraphs || [] : []).map((p) => Object.assign(p, { sources: up(p.sources), quotes: (p.quotes || []).filter((q) => q.source >= 1 && q.source <= size).map((q) => ({ source: q.source + from, text: q.text })) })) });
+          const read = async (list, note) => { // list: מספרי המקורות. התשובה חוזרת עם המספרים הכלליים
+            const a = await write(list.map((i) => sources[i]), 'part', PART_RULES + '\nזה חלק ' + (k + 1) + ' מתוך ' + n + '.' + (note || ''));
+            const up = (l) => [...new Set(l || [])].filter((x) => x >= 1 && x <= list.length).map((x) => list[x - 1] + 1);
+            return Object.assign(a, { also: up(a.also), near: up(a.near), paragraphs: (a.found ? a.paragraphs || [] : []).map((p) => Object.assign(p, { sources: up(p.sources), quotes: (p.quotes || []).filter((q) => q.source >= 1 && q.source <= list.length).map((q) => ({ source: list[q.source - 1] + 1, text: q.text })) })) });
+          };
+          jobs.push(read(sources.slice(from, from + size).map((_, i) => i + from)).then(async (a) => {
+            // המודל סימן מקורות ששייכים לשאלה ולא כתב עליהם: הם נקראים שוב, אחד אחד
+            const told = new Set(a.paragraphs.flatMap((p) => p.sources)), left = a.also.filter((x) => !told.has(x));
+            if (told.size < 9 && left.length > 3) try {
+              const b = await read(left.slice(0, 14).map((x) => x - 1), '\n' + EACH_RULES);
+              a.paragraphs = a.paragraphs.concat(b.paragraphs); if (b.paragraphs.length) a.also = b.also.concat(a.also.filter((x) => left.indexOf(x) >= 14)); // מה שנפסל בקריאה השנייה יורד מהרשימה
+            } catch (e) { if (['aborted', 'key'].includes(e.code)) throw e; }
+            return a;
           }).catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; last = e; return null; }).then((a) => { onStep('קורא וכותב: ' + (++done) + ' מתוך ' + n + ' חלקים'); return a; }));
         }
         const got = (await Promise.all(jobs)).filter(Boolean); if (!got.length) throw last;
