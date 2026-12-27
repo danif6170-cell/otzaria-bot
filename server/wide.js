@@ -52,7 +52,7 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
   const began = Date.now(); for (const ref of refs) { stop(); const [h] = await resolve(ref).catch(() => []); if (h) put({ ...h, page: true }, 1.2); steps.push({ kind: 'ref', label: ref, found: !!h }); }
   for (let i = 0; i < plans.length; i++) {
     stop(); onStep(`מחפש באוצריא: ${searches[i].label || plans[i][0][0]} (${i + 1} מתוך ${plans.length})`); let total = 0;
-    const run = async (groups, o = {}) => { const r = await search(groups, { limit: 80, per: 5, first: 120, allow, key: `w${JSON.stringify([groups, o])}`, ...o }); r.hits.forEach((h) => put(h)); total = Math.max(total, r.total); return r.hits.length; };
+    const run = async (groups, o = {}) => { const r = await search(groups, { limit: i < 2 ? 220 : 70, per: 5, first: i < 2 ? 300 : 110, allow, key: `w${JSON.stringify([groups, o])}`, ...o }); r.hits.forEach((h) => put(h)); total = Math.max(total, r.total); return r.hits.length; };
     const n = await run(need[i]); const late = Date.now() - began > 60000; if (!late && need[i].length < plans[i].length) await run(plans[i]); if (!late && n < 25 && need[i].length > 2) await run(need[i], { loose: true });
     steps.push({ kind: 'search', label: searches[i].label, total });
   }
@@ -69,7 +69,7 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
     let b = 0; for (let i = 1; i < pool.length; i++) if (pool[i].now > pool[b].now) b = i; const h = pool.splice(b, 1)[0], n = books.get(h.book.id) || 0; if (n >= 4) continue; if (!h.page && same(h.full.slice(0, 900))) continue;
     if (h.page || h.full.length < 260) { let t = h.page ? h.full : h.text, k = h.index + 1; const max = h.page ? 2600 : 420; for (; t.length < max && k < h.index + (h.page ? 25 : 3); k++) { const x = await flat(h.book.id, k).catch(() => ''); if (h.page && /^דף [א-ת"']{1,6} ?[.:]?$/.test(x)) break; t += ` ${x}`; } h.text = t.slice(0, max + 400); }
     out.push({ id: h.book.id, type: 'text', bookId: h.book.id, bookUid: `id:${h.book.id}`, index: h.index, area: h.area, reference: await where(h.book, h.index), text: h.text }); books.set(h.book.id, n + 1); sections.set(h.area, (sections.get(h.area) || 0) + 1);
-    for (const x of pool) if (x.book.id === h.book.id) x.now *= 0.8; else x.now *= (x.area === h.area ? 0.985 : 1) * (x.plan === h.plan ? 0.985 : 1); // גם חיפוש אחד לא ידחק את האחרים
+    for (const x of pool) if (x.book.id === h.book.id) x.now *= 0.8; else x.now *= (x.area === h.area ? 0.985 : 1) * (x.plan === h.plan ? (h.plan < 2 ? 0.998 : 0.975) : 1); // גם חיפוש אחד לא ידחק את האחרים
   }
   if (scansDone) { onStep('משלים את החיפוש בהיברובוקס'); await scansDone; stop(); }
   // מהדורות של ספרים שכבר יש באוצריא אינן מובאות שוב

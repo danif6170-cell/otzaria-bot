@@ -217,7 +217,7 @@ const api = {
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     const signal = { aborted: false }; res.on('close', () => { signal.aborted = true; });
     const beat = setInterval(() => res.write('\n'), 15000);
-    try { const step = (t) => res.write(`${JSON.stringify({ step: t })}\n`), turn = LOCAL ? await local.ask(question, history, step, signal) : await bot.ask(question, history, { guest: u.r === 'guest', pay, more }, step, signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: undefined } })}\n`); }
+    try { const step = (t) => res.write(`${JSON.stringify({ step: t })}\n`), turn = LOCAL ? await local.ask(question, history, step, signal) : await bot.ask(question, history, { guest: u.r === 'guest', pay, more }, step, signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: (turn.steps || []).map(({ kind, label, total, found }) => ({ kind, label, total, found })) } })}\n`); }
     catch (e) { undo(); if (u.r === 'guest' && pay) save(); if (!e.code) console.error('ask', e); res.write(`${JSON.stringify({ error: e.code ? e.message : 'התשובה נכשלה. נסה שוב' })}\n`); } finally { clearInterval(beat); res.end(); }
     return null;
   },
