@@ -432,6 +432,11 @@
       return out.filter(Boolean);
     }
 
+    // המודל המהיר מכניס לפעמים אות ערבית במקום עברית, או קוטע משפט באמצע ראשי תיבות
+    const ARABIC = { ا: 'א', أ: 'א', ب: 'ב', ج: 'ג', د: 'ד', ه: 'ה', و: 'ו', ز: 'ז', ح: 'ח', ط: 'ט', ي: 'י', ك: 'כ', ل: 'ל', م: 'מ', ن: 'נ', س: 'ס', ع: 'ע', ف: 'פ', ص: 'צ', ق: 'ק', ر: 'ר', ش: 'ש', ت: 'ת' };
+    const tidy = (t) => String(t || '').replace(/[\u0621-\u064A]/g, (c) => ARABIC[c] || '').trim();
+    const whole = (t) => { t = tidy(t); if (!t || /[.!?:״"')\]]$/.test(t)) return t; const at = Math.max(t.lastIndexOf('. '), t.lastIndexOf('? ')); return at > 0 ? t.slice(0, at + 1) : ''; };
+
     function verify(answer, sources) {
       const paragraphs = [];
       let removed = 0;
@@ -446,7 +451,7 @@
         }
         const ids = [...new Set([...(p.sources || []).filter((n) => sources[n - 1]), ...quotes.map((q) => q.source)])];
         if (!ids.length) { removed++; continue; } // אין טענה בלי מקור
-        paragraphs.push(Object.assign({ text: String(p.text || '').trim(), sources: ids, quotes }, p.title ? { title: String(p.title).trim().slice(0, 90) } : {}));
+        paragraphs.push(Object.assign({ text: p.title ? whole(p.text) : String(p.text || '').trim(), sources: ids, quotes }, p.title ? { title: tidy(p.title).slice(0, 90) } : {}));
       }
       return { paragraphs, removed };
     }
@@ -484,11 +489,12 @@
       }
       if (gather && !reply) extra.splice(0, extra.length, WIDE_RULES);
       if (more) extra.push(MORE_RULES + '\n' + more.said);
+      const marks = (t) => (gather ? t.replace(/([א-ת])"(?=[א-ת])/g, '$1״') : t); // מרכאות בתוך מילה גורמות למודל לקטוע את התשובה
       const write = (list, job, note) => {
-        const block = list.map((s, i) => '[' + (i + 1) + '] ' + (s.area ? s.area + ': ' : '') + (s.reference || s.book) + '\n' + s.text).join('\n\n');
+        const block = marks(list.map((s, i) => '[' + (i + 1) + '] ' + (s.area ? s.area + ': ' : '') + (s.reference || s.book) + '\n' + s.text).join('\n\n'));
         const did = steps.map((s) => s.label + (s.words ? ' (' + s.words + ')' : '')).join('; ');
         return generate(cfg, ANSWER_PROMPT + '\n\n' + extra.join('\n') + (note ? '\n' + note : ''),
-          [...past, { role: 'user', parts: [{ text: 'השאלה: ' + question + '\n\nחיפושים שכבר נעשו: ' + (did || 'אין') + '\n\nהמקורות:\n' + (block || 'לא נמצא אף קטע.') }] }],
+          [...past, { role: 'user', parts: [{ text: 'השאלה: ' + marks(question) + '\n\nחיפושים שכבר נעשו: ' + (did || 'אין') + '\n\nהמקורות:\n' + (block || 'לא נמצא אף קטע.') }] }],
           gather ? WIDE_SCHEMA : ANSWER_SCHEMA, signal, job);
       };
       // הרבה מקורות: כל חלק נקרא לבדו ובעיון, במקביל, ואחר כך הפסקאות מסודרות והכפילויות מאוחדות

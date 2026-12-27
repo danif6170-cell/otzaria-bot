@@ -49,7 +49,7 @@ export async function gather({ refs = [], searches = [], seen = [], most = 110, 
   const began = Date.now(); for (const ref of refs) { stop(); const [h] = await resolve(ref).catch(() => []); if (h) put({ ...h, page: true }, 1.2); steps.push({ kind: 'ref', label: ref, found: !!h }); }
   for (let i = 0; i < plans.length; i++) {
     stop(); onStep(`מחפש באוצריא: ${searches[i].label || plans[i][0][0]} (${i + 1} מתוך ${plans.length})`); let total = 0;
-    const run = async (groups, o = {}) => { const r = await search(groups, { limit: 90, per: 5, allow, key: `w${JSON.stringify([groups, o])}`, ...o }); r.hits.forEach((h) => put(h)); total = Math.max(total, r.total); return r.hits.length; };
+    const run = async (groups, o = {}) => { const r = await search(groups, { limit: 80, per: 5, first: 120, allow, key: `w${JSON.stringify([groups, o])}`, ...o }); r.hits.forEach((h) => put(h)); total = Math.max(total, r.total); return r.hits.length; };
     const n = await run(need[i]); const late = Date.now() - began > 60000; if (!late && need[i].length < plans[i].length) await run(plans[i]); if (!late && n < 25 && need[i].length > 2) await run(need[i], { loose: true });
     steps.push({ kind: 'search', label: searches[i].label, total });
   }

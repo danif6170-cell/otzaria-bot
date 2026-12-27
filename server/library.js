@@ -143,7 +143,7 @@ async function phrase(w, alone) {
   if (!sets.length) return null; return sets.every((s) => s.size) ? [[Uint32Array.from(both(sets).keys()), false]] : [];
 }
 const orders = new Map();
-async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = () => true, not = [], alone = false, near = null, order = false, sort = 'rank', key = '', per: most = 6, count: counts = false } = {}) {
+async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = () => true, not = [], alone = false, near = null, order = false, sort = 'rank', key = '', per: most = 6, count: counts = false, first: close_ = 0 } = {}) {
   const { books } = await library(), sets = [], common = [];
   for (const g of groups) {
     const lists = []; let all = true;
@@ -164,7 +164,7 @@ async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = 
   if (key && near == null && (verify || (sort === 'rank' && groups.length > 1)) && ranked.length) { // הביטוי עצמו קודם, אחריו מילים קרובות, ובסוף מילים מפוזרות
     let tier = orders.get(key);
     if (!tier) {
-      tier = new Map(); const end = Date.now() + 5000, first = ranked.slice(0, verify ? 384 : 192); for (let i = 0; i < first.length; i += 96) first.splice(i, 96, ...first.slice(i, i + 96).sort((a, b) => a[1] - b[1])); // שורות שכנות נקראות יחד
+      tier = new Map(); const end = Date.now() + 5000, first = ranked.slice(0, close_ || (verify ? 384 : 192)); for (let i = 0; i < first.length; i += 96) first.splice(i, 96, ...first.slice(i, i + 96).sort((a, b) => a[1] - b[1])); // שורות שכנות נקראות יחד
       for (let i = 0; i < first.length && Date.now() < end; i += 24) await Promise.all(first.slice(i, i + 24).map(async ([, n, b]) => { const t = tightest(await line(b.id, n - b.base), groups, alone); const gap = t ? t[3] : 99; tier.set(n, !t ? (verify ? -1 : 0) : gap <= 0 && t[2] ? 4 : gap <= 3 ? 3 : gap <= 12 ? 2 : 1); }));
       orders.set(key, tier); if (orders.size > 40) orders.delete(orders.keys().next().value);
     }
