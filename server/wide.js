@@ -3,12 +3,12 @@ import { gunzipSync } from 'node:zlib';
 import { bare, cut, library, line, packed, plain, resolve, search, spellings, spots, where } from './library.js';
 import * as scans from './scans.js';
 import { similar } from './words.js';
-const flat = async (id, n) => bare(await line(id, n)).normalize('NFC').replace(/[\u0591-\u05bd\u05bf-\u05c7]/g, '').replace(/\s+/g, ' ').trim();
+export const flat = async (id, n) => bare(await line(id, n)).normalize('NFC').replace(/[\u0591-\u05bd\u05bf-\u05c7]/g, '').replace(/\s+/g, ' ').trim();
 const TOPS = ['משנה', 'תוספתא', 'תלמוד בבלי', 'תלמוד ירושלמי', 'מדרש', 'הלכה', 'שות', 'תנך', 'מחשבת ישראל', 'ספרי מוסר', 'חסידות', 'קבלה'];
 let areas; // לאיזה מדור שייך כל ספר, כדי שהתשובה לא תבוא ממדור אחד
 const area = async (book) => { if (!areas) { const { cats } = JSON.parse(gunzipSync(await packed('texts', 'library.gz'))), m = new Map(cats.map((c) => [c[0], c])); areas = new Map(cats.map((c) => { let x = c; while (m.get(x[1])) x = m.get(x[1]); return [c[0], plain(x[2])]; })); } return areas.get(book.cat) || ''; };
 // החלק של הקטע שבו מילות החיפוש סמוכות זו לזו, והציון שלו
-function focus(text, plans, size) {
+export function focus(text, plans, size) {
   const words = cut(text); let best = { score: 0, at: 0, plan: -1 };
   for (const [p, groups] of plans.entries()) {
     const at = groups.flatMap((g, k) => spots(words, g, false).map(([i]) => [i, k])).sort((a, b) => a[0] - b[0]);
@@ -17,7 +17,7 @@ function focus(text, plans, size) {
   if (text.length > size) { const part = best.at / (words.length || 1); let from = Math.max(0, Math.min(text.length - size, Math.floor(text.length * part) - Math.floor(size * 0.35))); if (from) from = text.indexOf(' ', from) + 1; const end = from + size >= text.length ? text.length : text.lastIndexOf(' ', from + size); text = text.slice(from, end); }
   return { score: best.score, text, plan: best.plan };
 }
-const linkKinds = async () => JSON.parse(await packed('links', 'kinds.json'));
+export const linkKinds = async () => JSON.parse(await packed('links', 'kinds.json'));
 // המפרשים שעל השורה, והספרים שהביאו אותה
 async function linked(book, n) {
   let d; try { d = JSON.parse(gunzipSync(await packed('links', `l/${String(book.id % 100).padStart(2, '0')}/${book.id}/${Math.floor(n / 1000)}.gz`))); } catch { return []; }

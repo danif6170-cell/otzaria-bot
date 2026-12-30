@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { gather, original } from './wide.js';
+import { material } from './explain.js';
 import { library, line, resolve, search, where } from './library.js';
 const root = new URL('../bot/', import.meta.url), FREE_KEY = (process.env.GEMINI_KEY || '').trim(), PAID_KEY = (process.env.GEMINI_KEY_ADMIN || '').trim();
 // המפתח בתשלום משמש את המנהל, ושאלות של אורחים שהמנהל אישר. מהחינמי לעולם לא עוברים אליו לבד.
@@ -12,7 +13,7 @@ const window = {}; const box = vm.createContext({ window, DOMParser, setTimeout,
 for (const f of ['settings.js', 'core.js']) vm.runInContext(readFileSync(new URL(f, root), 'utf8'), box, { filename: f });
 export const free = () => !!FREE_KEY, paid = () => !!PAID_KEY;
 const known = new Map();
-export async function ask(question, history, { guest, pay, more }, onStep, signal) {
+export async function ask(question, history, { guest, pay, more, passage }, onStep, signal) {
   const allow = (b) => !(guest && b.lock), hit = async ({ book, index }) => ({ id: book.id, bookId: book.id, bookUid: `id:${book.id}`, type: 'text', source: 'library', title: book.title, index, text: '', reference: await where(book, index) });
   const tries = [];
   const call = (method, p) => {
@@ -36,6 +37,12 @@ export async function ask(question, history, { guest, pay, more }, onStep, signa
   const bot = window.OtzariaBot.createBot(call);
   const key = pay ? PAID_KEY : FREE_KEY; let k = known.get(key);
   if (!k || Date.now() - k.at > 864e5) known.set(key, k = { models: await bot.listModels(key), at: Date.now() });
+  if (passage) {
+    const m = await material(passage, { allow }); // קודם מוצאים את הקטע בספר, כדי לדעת על מה הוא נכתב
+    const turn = await bot.explain({ key, model: 'auto', models: k.models, fast: !pay }, m.passage, { material: m.collect, onStep, signal });
+    for (const p of turn.paragraphs) for (const q of p.quotes) q.text = await original(q.text, turn.sources[q.source - 1]).catch(() => q.text);
+    return { tries, ...turn };
+  }
   const wide = async (plan, have, step, sig, reply) => gather({ ...plan, seen: [...(more?.seen || []), ...have.map((s) => `${s.bookId}|${s.index}`)], allow, most: reply ? 45 : 170, scanned: reply ? 12 : 45 }, step, sig);
   const turn = await bot.ask({ key, model: 'auto', models: k.models, style: '', depth: 0, fast: !pay }, question, more ? [] : history, { onStep, signal, reply: !more && history.length > 0, gather: wide, more });
   for (const p of turn.paragraphs) for (const q of p.quotes) q.text = await original(q.text, turn.sources[q.source - 1]).catch(() => q.text);

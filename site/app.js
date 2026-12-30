@@ -89,36 +89,40 @@ $('askBtn').onclick = () => { history.replaceState(null, '', '#'); showTalk(); }
 let busy = false;
 $('quick').onsubmit = (ev) => { ev.preventDefault(); const q = $('quickAsk').value.trim(); if (!q || busy) { showTalk(); return; } $('quickAsk').value = ''; history.replaceState(null, '', '#'); S.talk = []; sendAsk(q); };
 function showTalk() {
-  const box = el('textarea', { placeholder: S.talk.length ? 'המשך על התשובה, או שאל שאלה חדשה' : 'מה תרצה לברר?', maxLength: 1500 }), go = el('button', { className: 'main', textContent: 'שאל', disabled: busy }), pro = !S.admin && S.paid ? el('button', { textContent: 'בקש בתשלום', title: 'השאלה תישלח לאישור המנהל, ואחרי האישור תיענה בגמיני בתשלום', disabled: busy, onclick: () => { if (box.value.trim()) sendAsk(box.value.trim(), null, true); } }) : '';
-  go.onclick = () => { if (box.value.trim()) sendAsk(box.value.trim()); }; box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go.click(); } };
-  screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.local ? [el('p', { className: 'soft', textContent: 'המודל רץ על המחשב הזה, בלי אינטרנט. הוא מביא את לשון המקורות שעונים על השאלה, ועלול לטעות בבחירה. מספר ליד קטע פותח את הספר במקום.' })] : S.admin ? [] : [el('p', { textContent: S.paid ? 'השאלות כאן בגמיני החינמי, בלי אישור. לתשובה בגמיני בתשלום נשלחת בקשה למנהל.' : 'השאלות כאן בגמיני החינמי.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go, pro), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
+  const box = el('textarea', { placeholder: S.talk.length ? 'המשך על התשובה, או שאל שאלה חדשה' : 'מה תרצה לברר?', maxLength: 4000 }), go = el('button', { className: 'main', textContent: 'שאל', disabled: busy }), pro = !S.admin && S.paid ? el('button', { textContent: 'בקש בתשלום', title: 'השאלה תישלח לאישור המנהל, ואחרי האישור תיענה בגמיני בתשלום', disabled: busy, onclick: () => { if (box.value.trim()) sendAsk(box.value.trim().slice(0, 1500), null, true); } }) : '';
+  const what = S.gemini && !S.local ? el('button', { textContent: 'הסבר קטע', title: 'מדביקים בתיבה קטע ממפרש, ומקבלים הסבר שלו לפי הגמרא ורש"י ותוספות', disabled: busy, onclick: () => { const text = box.value.trim(); if (text) sendExplain({ text }); else { toast('הדבק בתיבה את הקטע, ולחץ שוב'); box.focus(); } } }) : '';
+  go.onclick = () => { const q = box.value.trim(); if (q.length > 1500) toast('שאלה יכולה להיות עד 1,500 אותיות. לקטע ארוך יש כפתור "הסבר קטע"'); else if (q) sendAsk(q); }; box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go.click(); } };
+  screen('talk', el('div', { className: 'talk' }, el('h1', { textContent: 'שאל את הספרים' }), ...(S.local ? [el('p', { className: 'soft', textContent: 'המודל רץ על המחשב הזה, בלי אינטרנט. הוא מביא את לשון המקורות שעונים על השאלה, ועלול לטעות בבחירה. מספר ליד קטע פותח את הספר במקום.' })] : S.admin ? [] : [el('p', { textContent: S.paid ? 'השאלות כאן בגמיני החינמי, בלי אישור. לתשובה בגמיני בתשלום נשלחת בקשה למנהל.' : 'השאלות כאן בגמיני החינמי.' })]), ...S.talk.map(renderTurn)), el('div', { className: 'askline' }, box, go, what, pro), ...(S.talk.length ? [el('div', { className: 'askline' }, el('button', { textContent: 'נושא חדש', onclick: () => { S.talk = []; showTalk(); } }))] : []));
   $('home').scrollTop = $('home').scrollHeight; box.focus({ preventScroll: true });
-  if (S.talk.at(-1)?.root && !S.talk.at(-1).note) [...$('home').querySelectorAll('.said')].at(-1)?.scrollIntoView({ block: 'start' }); // תשובה ארוכה נפתחת בתחילתה
+  if ((S.talk.at(-1)?.root || S.talk.at(-1)?.explain) && !S.talk.at(-1).note) [...$('home').querySelectorAll('.said')].at(-1)?.scrollIntoView({ block: 'start' }); // תשובה ארוכה נפתחת בתחילתה
 }
 const AREAS = { תנך: 'תנ"ך ומפרשיו', 'תלמוד בבלי': 'ש"ס ומפרשיו', 'תלמוד ירושלמי': 'ירושלמי ומפרשיו', משנה: 'משנה ומפרשיה', מדרש: 'מדרשים', שות: 'שו"ת', 'מחשבת ישראל': 'מחשבה', 'ספרי מוסר': 'מוסר' };
 function renderTurn(t) {
   const n = el('div', {}, el('p', { className: 'said', textContent: t.question }));
   if (t.note) { n.append(el('p', { className: t.bad ? 'err' : '', textContent: t.note })); t.node = n.lastChild; if (t.retry) n.append(el('button', { textContent: 'בקש מהמנהל תשובה בתשלום', onclick: () => { const q = t.retry; S.talk = S.talk.filter((x) => x !== t); sendAsk(q, null, true); } })); return n; }
-  const goto = (s, words) => { const b = s && byId(`${s.type === 'external' ? 'hb' : 't'}-${s.id}`); if (b) open(b, s.index, null, words); else if (s) toast('הספר אינו ברשימה'); };
+  const goto = (s, words) => { const b = s && byId(s.key || `${s.type === 'external' ? 'hb' : 't'}-${s.id}`); if (b) open(b, s.index, null, words); else if (s) toast(s.type === 'passage' ? 'זה הקטע ששלחת' : 'הספר אינו ברשימה'); };
   const src = (i) => el('button', { className: 'src', textContent: i, title: t.sources[i - 1]?.title, onclick: () => goto(t.sources[i - 1]) });
   if (t.root && t.paragraphs.length) n.append(el('p', { className: 'soft', textContent: `${t.sources.length} מקורות בתשובה${t.also?.length ? `, ועוד ${t.also.length} שייכים לנושא ברשימה שבסוף` : ''}. נקראו ${t.scanned}.` }));
-  for (const p of t.paragraphs) { if (p.title) n.append(el('h3', { textContent: p.title })); if (p.text) n.append(el('p', {}, p.text, ...p.sources.map(src))); for (const q of p.quotes) n.append(el('blockquote', {}, q.text, src(q.source))); }
+  if (t.explain) n.append(el('p', { className: 'soft', textContent: `ההסבר נכתב אחרי קריאת ${t.scanned} מקומות: הקטע, מה שהמחבר עומד עליו, ומה שהוא מזכיר.` }));
+  for (const p of t.paragraphs) { if (p.title) n.append(el('h3', { textContent: p.title })); const said = p.quotes.map((q) => el('blockquote', p.lead ? { className: 'lead' } : {}, q.text, ...(p.lead ? [] : [src(q.source)]))), text = p.text ? [el('p', {}, p.text, ...p.sources.map(src))] : []; n.append(...(p.lead ? [...said, ...text] : [...text, ...said])); if (p.words) n.append(el('dl', {}, ...p.words.flatMap(([w, m]) => [el('dt', { textContent: w }), el('dd', { textContent: m })]))); }
   if (t.more && !t.paragraphs.length) n.append(el('p', { textContent: 'לא נמצא חומר חדש מעבר למה שכבר הובא.' })); else if (!t.paragraphs.length) n.append(el('p', { textContent: t.model === 'local' && t.sources.length ? 'לא נמצאה תשובה ברורה. אלה הקטעים הקרובים ביותר לשאלה:' : 'לא נמצאה תשובה במקורות.' })); if (t.missing?.length) n.append(el('p', { textContent: `לא נמצא: ${t.missing.join(', ')}` }));
-  if (t.root) {
+  if (t.root || t.explain) {
     const group = (title, list, row) => { const box = el('details', { className: 'srcs' }, el('summary', { textContent: `${title} (${list.length})` })); let area = ''; box.append(...list.flatMap((s, i) => { const h = s.area && s.area !== area ? [el('h4', { textContent: AREAS[area = s.area] || s.area })] : []; return [...h, row(s, i)]; })); n.append(box); };
-    if (t.sources.length) group('המקורות שבתשובה', t.sources, (s, i) => el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), el('button', { textContent: 'פתח בספר', onclick: () => goto(s) })));
-    if (t.also?.length) group('עוד מקורות בנושא', t.also, (s) => el('button', { type: 'button', className: 'hit', onclick: () => goto(s) }, el('strong', { textContent: s.title }), el('span', { textContent: s.text })));
+    if (t.sources.length) group(t.explain ? 'המקורות שבהסבר' : 'המקורות שבתשובה', t.sources, (s, i) => el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), el('button', { textContent: 'פתח בספר', onclick: () => goto(s) })));
+    if (t.also?.length) group(t.explain ? 'נקראו ולא הוזכרו' : 'עוד מקורות בנושא', t.also, (s) => el('button', { type: 'button', className: 'hit', onclick: () => goto(s) }, el('strong', { textContent: s.title }), el('span', { textContent: s.text })));
     if (t.seen?.length && !busy && t === S.talk.filter((x) => x.root && !x.note).at(-1)) n.append(el('button', { className: 'tonal', textContent: 'חפש עוד מקורות', onclick: () => sendAsk(t.root, null, false, true) }));
   } else t.sources.forEach((s, i) => n.append(el('details', {}, el('summary', { textContent: `${i + 1}. ${s.title}` }), el('p', { textContent: s.text }), src(i + 1))));
   if (t.model === 'local' && t.paragraphs.length && t.near?.length) n.append(el('p', { className: 'soft', textContent: 'עוד מקורות קרובים שנמצאו:' }), ...t.near.map((s) => el('details', {}, el('summary', { textContent: s.title }), el('p', { textContent: s.text }), el('button', { textContent: 'פתח בספר', onclick: () => { const b = byId(`t-${s.id}`); if (b) open(b, s.index); } }))));
   if (t.tries?.length) n.append(el('details', {}, el('summary', { className: 'soft', textContent: 'מה נעשה בדרך' }), ...(t.steps || []).map((x) => el('div', { className: 'soft', textContent: x.kind === 'ref' ? `מקום: ${x.label}${x.found ? '' : ' (לא נמצא)'}` : `${x.kind === 'search' ? 'חיפוש: ' : ''}${x.label}${x.total == null ? '' : `, ${x.total.toLocaleString('he')} תוצאות`}` })), ...t.tries.map(([m, w, s]) => el('div', { className: 'soft', textContent: `${w}, ${s} שניות: ${m}` })))); return n;
 }
-async function sendAsk(question, approved, paid, again) {
+// הסבר לקטע שסומן בספר, או לקטע שהודבק
+function sendExplain(p) { if (busy) { toast('יש שאלה שעוד לא הסתיימה'); return; } history.replaceState(null, '', '#'); S.talk = []; sendAsk(`הסבר את הקטע: "${p.text.length > 260 ? `${p.text.slice(0, 260).trim()}…` : p.text}"${p.where ? ` (${p.where})` : ''}`, null, false, false, p); }
+async function sendAsk(question, approved, paid, again, passage) {
   if (busy) return; busy = true; if (question) X.log('ask', question); const turn = { question: again ? `עוד מקורות: ${question}` : approved?.text || question, note: 'מתחיל…' }, past = S.talk.filter((t) => t.root === question && !t.note), more = again ? { seen: past.flatMap((t) => t.seen || []), did: [...new Set(past.flatMap((t) => t.did || []))].slice(-60), said: past.flatMap((t) => t.paragraphs.map((p) => `${p.title || ''}: ${p.text}`)).join('\n').slice(0, 14000) } : null, history = S.talk.filter((t) => !t.note).slice(-3).map(({ question, paragraphs, sources, near }) => ({ question, paragraphs, sources, near })); S.talk.push(turn); showTalk();
   try {
-    const r = await askBot({ question, history, ask: approved?.id, paid, ...(more ? { more, history: [] } : {}) }, (t) => { turn.note = t; if (turn.node) turn.node.textContent = t; });
-    if (r.waiting) { turn.note = 'השאלה נשלחה למנהל. כשהוא יאשר, התשובה תחכה לך ב"בקשות".'; await loadAsks(); } else { delete turn.note; Object.assign(turn, r.turn, { question: turn.question, ...(!S.local && (again || !history.length) ? { root: again ? question : turn.question, more: !!again } : {}) }); if (approved) loadAsks(); }
-  } catch (e) { turn.note = e.message; turn.bad = true; if (!S.admin && S.paid && !approved && !paid) turn.retry = question; }
+    const r = await askBot({ question, history, ask: approved?.id, paid, ...(passage ? { passage } : {}), ...(more ? { more, history: [] } : {}) }, (t) => { turn.note = t; if (turn.node) turn.node.textContent = t; });
+    if (r.waiting) { turn.note = 'השאלה נשלחה למנהל. כשהוא יאשר, התשובה תחכה לך ב"בקשות".'; await loadAsks(); } else { delete turn.note; Object.assign(turn, r.turn, { question: turn.question, ...(!S.local && !r.turn.explain && (again || !history.length) ? { root: again ? question : turn.question, more: !!again } : {}) }); if (approved) loadAsks(); }
+  } catch (e) { turn.note = e.message; turn.bad = true; if (!S.admin && S.paid && !approved && !paid && !passage) turn.retry = question; }
   busy = false; if (S.screen === 'talk') showTalk();
 }
 // ---------- חיפוש בתוך כל הספרים ----------
@@ -296,7 +300,7 @@ function route() {
   if (S.book?.id === id) return;
   const b = byId(id); if (b) open(b, Number(at) || 0);
 }
-const X = setup({ S, $, el, icon, keep, toast, open, pdf: () => pdf(), byId: (id) => byId(id), under, screen, showHome, showLibrary, refresh, paint, buildTools, buildShortcuts, plain, gz, call, author, pick, sendAsk, safe, frame, pickArea, search });
+const X = setup({ S, $, el, icon, keep, toast, open, pdf: () => pdf(), byId: (id) => byId(id), under, screen, showHome, showLibrary, refresh, paint, buildTools, buildShortcuts, plain, gz, call, author, pick, sendAsk, explainMarked: () => explainMarked(), safe, frame, pickArea, search });
 window.addEventListener('hashchange', route);
 // ---------- ספר שני לצד הראשון ----------
 S.split = window.parent !== window && new URLSearchParams(location.search).has('second'); if (S.split) document.documentElement.classList.add('second');
@@ -310,8 +314,15 @@ const splitWay = () => { const w = keep.get('split', {}); $('main').classList.to
 $('secondDown').onclick = () => { const w = keep.get('split', {}); keep.set('split', { ...w, down: !w.down }); splitWay(); };
 $('secondTurn').onclick = () => { const w = keep.get('split', {}); keep.set('split', { ...w, turn: !w.turn }); splitWay(); };
 S.second = second; S.marked = new Set();
+// הקטע המסומן, עם המקום שלו בספר
+async function explainMarked() {
+  const b = S.book, sel = getSelection(), text = String(sel).replace(/\s+/g, ' ').trim(); if (!b || b.lock || !text || !sel.rangeCount || !$('view').contains(sel.anchorNode)) return; if (text.length > 4000) { toast('הקטע ארוך מדי. סמן עד 4,000 אותיות'); return; }
+  const r = sel.getRangeAt(0), row = (n) => (n.nodeType === 1 ? n : n.parentElement)?.closest('#text>div[data-line]'), a = row(r.startContainer), z = row(r.endContainer) || a, p = pdf(), page = p ? Number((r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest('.page')?.dataset.page) || p.want : 0;
+  X.hideBar(); const from = a ? Number(a.dataset.line) : page, context = p ? await p.text(page).catch(() => '') : '';
+  sendExplain({ text, book: b.id, from, to: z ? Math.max(from, Number(z.dataset.line)) : from, context: context.slice(0, 5000), where: [b.title, X.place(from)].filter(Boolean).join(', ') });
+}
 const askAbout = (t) => { showTalk(); const box = $('home').querySelector('textarea'); if (box) { box.value = `הסבר את הקטע הזה, ואיפה עוד דנים בו: "${t.slice(0, 700)}"`; box.focus(); } };
-menus({ S, $, el, icon, X, open, toast, pdf: () => pdf(), byId, star, starred: () => starred(), closeTab, frame, plain, save, openPrint, startSnip, askAbout, refresh, keep, second, take, download: () => download(), outside: (b) => outside(b), author });
+menus({ S, $, el, icon, X, open, toast, pdf: () => pdf(), byId, star, starred: () => starred(), closeTab, frame, plain, save, openPrint, startSnip, askAbout, explainMarked, refresh, keep, second, take, download: () => download(), outside: (b) => outside(b), author });
 if (!S.split) watch({ $, el, call, toast, keep, local: () => S.local, busy: () => busy || waiting.size > 0, push });
 function closeBook() { turn++; S.scan = null; $('findFrom').value = $('findTo').value = ''; X.closed(); S.view?.close(); S.view = null; S.book = null; if (document.fullscreenElement) document.exitFullscreen(); }
 async function open(b, at, head, words) {
@@ -504,7 +515,7 @@ function pickArea(text, done) {
 let snip, snipAt = null;
 async function showSnip({ canvas, text }) {
   const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/png')); snip = blob;
-  $('snipImg').src = URL.createObjectURL(blob); $('snipText').value = text; $('snipStatus').className = ''; $('snipStatus').textContent = text ? '' : 'מזהה את הטקסט…'; $('snip').showModal();
+  $('snipImg').src = URL.createObjectURL(blob); $('snipText').value = text; $('snipStatus').className = ''; $('snipStatus').textContent = text ? '' : 'מזהה את הטקסט…'; $('explainText').hidden = !S.gemini || S.local; $('snip').showModal();
   if (text) return;
   try { const t = await recognize(canvas); if (snip !== blob) return; $('snipText').value = t; $('snipStatus').textContent = t ? '' : 'לא זוהה טקסט בקטע הזה'; } catch (e) { console.error(e); if (snip === blob) { $('snipStatus').className = 'err'; $('snipStatus').textContent = 'זיהוי הטקסט נכשל'; } }
 }
@@ -512,6 +523,7 @@ $('copyImg').onclick = () => navigator.clipboard.write([new ClipboardItem({ 'ima
 $('saveImg').onclick = () => save(snip, 'קטע.png');
 $('copyText').onclick = () => navigator.clipboard.writeText($('snipText').value).then(() => toast('הטקסט הועתק'), () => toast('הדפדפן חסם את ההעתקה'));
 const snipWords = () => { const a = $('snipText'); return (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim().split(/\s+/).slice(0, 5).join(' ')).replace(/\s+/g, ' ').slice(0, 120); };
+$('explainText').onclick = () => { const a = $('snipText'), text = (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim()).replace(/\s+/g, ' ').slice(0, 4000), b = S.book, p = pdf(); if (!text) { toast('אין עדיין טקסט'); return; } $('snip').close(); sendExplain({ text, ...(b ? { book: b.id, from: p?.want, to: p?.want, where: [b.title, X.place(p?.want)].filter(Boolean).join(', ') } : {}) }); };
 $('searchText').onclick = () => { const t = snipWords(); if (!t) { toast('אין עדיין טקסט לחיפוש'); return; } $('snip').close(); X.deepFor(t); };
 $('lightSnip').onclick = () => { $('snip').close(); if (snipAt) { X.markRect(snipAt); toast('הקטע הודגש'); } };
 $('printSnip').onclick = async () => {

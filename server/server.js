@@ -201,14 +201,15 @@ const api = {
   // שאלה לגמיני. אורח שואל בחינם במפתח החינמי; במפתח בתשלום רק מה שהמנהל אישר
   async 'POST ask'(u, q, { res, req }) {
     const more = q.more && !LOCAL && Array.isArray(q.more.seen) ? { seen: q.more.seen.slice(0, 1500).map((x) => clean(x, 40)), did: (q.more.did || []).slice(0, 60).map((x) => clean(x, 90)), said: clean(q.more.said, 14000) } : null;
-    let question = clean(q.question, 1500), history = thread(q.history), undo = () => {}, pay = u.r === 'admin' && bot.paid();
+    let passage = q.passage && !LOCAL ? part(q.passage) : null;
+    let question = passage ? `הסבר: ${passage.text.slice(0, 160)}` : clean(q.question, 1500), history = thread(q.history), undo = () => {}, pay = u.r === 'admin' && bot.paid();
     if (u.r === 'guest' && (q.ask || q.paid)) {
       if (!bot.paid()) throw new Refuse(503, 'גמיני בתשלום אינו מחובר לאתר');
       const a = q.ask && state.asks.find((x) => x.id === q.ask && x.guest === u.id && x.kind === 'gemini' && x.status === 'ok'), g = !q.ask && granted(u.id, 'gemini');
       if (q.ask && !a) throw new Refuse(403, 'האישור הזה כבר נוצל או בוטל');
       if (!a && !question) throw new Refuse(400, 'לא נכתבה שאלה');
-      if (!a && !g) return addAsk(u, 'gemini', { question, history }, question);
-      if (a) { question = a.data.question; history = a.data.history || []; a.status = 'done'; undo = () => { a.status = 'ok'; }; } else { g.uses--; undo = () => { g.uses++; }; }
+      if (!a && !g) return addAsk(u, 'gemini', { question, history, passage }, question);
+      if (a) { question = a.data.question; history = a.data.history || []; passage = a.data.passage || null; a.status = 'done'; undo = () => { a.status = 'ok'; }; } else { g.uses--; undo = () => { g.uses++; }; }
       pay = true; save();
     } else if (!question) throw new Refuse(400, 'לא נכתבה שאלה');
     else if (LOCAL) { if (!local.ready()) throw new Refuse(503, 'המודל לא הורד להארד דיסק'); }
@@ -217,7 +218,7 @@ const api = {
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     const signal = { aborted: false }; res.on('close', () => { signal.aborted = true; });
     const beat = setInterval(() => res.write('\n'), 15000);
-    try { const step = (t) => res.write(`${JSON.stringify({ step: t })}\n`), turn = LOCAL ? await local.ask(question, history, step, signal) : await bot.ask(question, history, { guest: u.r === 'guest', pay, more }, step, signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: (turn.steps || []).map(({ kind, label, total, found }) => ({ kind, label, total, found })) } })}\n`); }
+    try { const step = (t) => res.write(`${JSON.stringify({ step: t })}\n`), turn = LOCAL ? await local.ask(question, history, step, signal) : await bot.ask(question, history, { guest: u.r === 'guest', pay, more, passage }, step, signal); res.write(`${JSON.stringify({ turn: { ...turn, steps: (turn.steps || []).map(({ kind, label, total, found }) => ({ kind, label, total, found })) } })}\n`); }
     catch (e) { undo(); if (u.r === 'guest' && pay) save(); if (!e.code) console.error('ask', e); res.write(`${JSON.stringify({ error: e.code ? e.message : 'התשובה נכשלה. נסה שוב' })}\n`); } finally { clearInterval(beat); res.end(); }
     return null;
   },
@@ -243,6 +244,7 @@ const api = {
 for (const k of ['search', 'scans']) api[`POST ${k}`] = (u, q, x) => api[`GET ${k}`](u, new URLSearchParams(Object.entries(q).map(([a, b]) => [a, String(b)])), x); // רשימת צורות ארוכה אינה נכנסת בכתובת
 const some = (q) => { const l = String(q.get('books') || '').split(',').map(Number).filter(Boolean).slice(0, 80); return l.length ? new Set(l) : null; }; // חיפוש רק בספרים מסוימים
 const admin = (u) => { if (u.r !== 'admin') throw new Refuse(403, 'הפעולה למנהל בלבד'); };
+const part = (p) => { const text = clean(p.text, 4000), num = (v) => (Number.isInteger(v) && v >= 0 ? v : null); if (text.length < 2) throw new Refuse(400, 'לא סומן קטע'); return { text, book: /^t-\d{1,9}$/.test(p.book) ? Number(p.book.slice(2)) : null, key: /^[a-z]{1,6}-[\w-]{1,60}$/.test(p.book) ? p.book : '', from: num(p.from), to: num(p.to), context: clean(p.context, 5000), where: clean(p.where, 200) }; };
 const thread = (h) => { const l = Array.isArray(h) ? h.slice(-4) : []; if (JSON.stringify(l).length > 250000) return []; return l.filter((t) => t && typeof t.question === 'string' && Array.isArray(t.paragraphs) && Array.isArray(t.sources)).map((t) => ({ question: t.question, paragraphs: t.paragraphs.map((p) => ({ text: String(p.text || ''), sources: p.sources || [], quotes: p.quotes || [] })), sources: t.sources, near: t.near || [] })); };
 async function addAsk(u, kind, data, text) {
   if (state.asks.filter((a) => a.guest === u.id && a.status === 'wait').length >= 3) throw new Refuse(429, 'יש לך כבר שלוש בקשות שמחכות לאישור');

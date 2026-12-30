@@ -1,7 +1,7 @@
 // הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
 (function (root) {
   'use strict';
-  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, EACH_RULES, MERGE_RULES, MORE_RULES } = root.BotSettings;
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, EACH_RULES, MERGE_RULES, MORE_RULES, EXPLAIN_PLAN, EXPLAIN_RULES } = root.BotSettings;
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -141,6 +141,15 @@
 השב ישירות לדבריו, כמו חברותא. אל תחזור על התשובה הקודמת, אלא אם ביקש.
 אם הוא מקשה, חולק או מפנה למקור, בדוק את דבריו מול לשון המקורות. אם הוא צודק, אמור זאת ותקן את מה שכתבת. אם לא, הראה מהמקורות מדוע.
 גם כאן כל טענה נשענת על מקור מהרשימה.`;
+
+  const PIECE = { type: 'OBJECT', properties: { text: { type: 'STRING' }, sources: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['text', 'sources'] };
+  const EXPLAIN_SCHEMA = { type: 'OBJECT', properties: {
+    gist: { type: 'STRING' }, background: { type: 'ARRAY', items: PIECE },
+    steps: { type: 'ARRAY', items: { type: 'OBJECT', properties: { phrase: { type: 'STRING' }, text: { type: 'STRING' }, sources: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['phrase', 'text', 'sources'], propertyOrdering: ['phrase', 'text', 'sources'] } },
+    move: { type: 'STRING' }, result: { type: 'STRING' },
+    words: { type: 'ARRAY', items: { type: 'OBJECT', properties: { word: { type: 'STRING' }, means: { type: 'STRING' } }, required: ['word', 'means'] } },
+    unsure: { type: 'STRING' },
+  }, required: ['gist', 'background', 'steps', 'move', 'result', 'words', 'unsure'], propertyOrdering: ['background', 'steps', 'move', 'result', 'gist', 'words', 'unsure'] };
 
   function createBot(call) {
     // אוצריא מגבילה את קצב הבקשות של תוסף. בלי המתנה, קטעים היו נעלמים בלי הודעה.
@@ -615,6 +624,31 @@
       };
     }
 
+    // הסבר של קטע אחד. material מביא את הקטע בהקשרו, ואת מה שהמחבר עומד עליו
+    async function explain(cfg, passage, { material, onStep = () => {}, signal }) {
+      const marks = (t) => String(t || '').replace(/([א-ת])"(?=[א-ת])/g, '$1״'), say = (t) => tidy(t).replace(/(^|[^א-ת])([ובלמשכ]?)יהוה(?![א-ת])/g, '$1$2ה׳');
+      onStep('קורא את הקטע');
+      const raw = await generate(cfg, PLAN_PROMPT + '\n\n' + EXPLAIN_PLAN, [{ role: 'user', parts: [{ text: (passage.where ? 'המקום: ' + passage.where + '\n' : '') + 'הקטע:\n' + marks(passage.text) + (passage.context ? '\n\nמה שסביבו:\n' + marks(passage.context) : '') }] }], PLAN_SCHEMA, signal, 'plan').catch((e) => { if (['aborted', 'key', 'quota'].includes(e.code)) throw e; return {}; });
+      const plan = cleanPlan(raw.refs, raw.searches, [], false); plan.searches = plan.searches.slice(0, 3);
+      const { sources, steps } = await material(plan, onStep, signal);
+      onStep('קרא ' + sources.length + ' מקורות, ומסביר את הקטע');
+      const block = sources.map((s, i) => '[' + (i + 1) + '] ' + (s.area ? s.area + ': ' : '') + s.reference + '\n' + s.text).join('\n\n');
+      const a = await generate(cfg, EXPLAIN_RULES, [{ role: 'user', parts: [{ text: marks('הקטע שצריך להסביר' + (passage.where ? ', ' + passage.where : '') + ':\n' + passage.text + '\n\nהמקורות:\n' + block) }] }], EXPLAIN_SCHEMA, signal, 'answer');
+      const ids = (l) => [...new Set(l || [])].filter((n) => sources[n - 1]), out = [], add = (title, list) => list.filter((p) => p.text || p.quotes.length).forEach((p, i) => out.push(i ? p : Object.assign(p, { title })));
+      const one = (text, src) => ({ text: say(text), sources: ids(src), quotes: [] });
+      add('בקצרה', [one(a.gist, [1])]);
+      add('מה צריך לדעת קודם', (a.background || []).map((b) => one(b.text, b.sources)));
+      add('הקטע לפי הסדר', (a.steps || []).map((x) => { const real = quoteAppears(x.phrase, passage.text) || quoteAppears(x.phrase, sources[0].text); return Object.assign(one(x.text, ids(x.sources).filter((n) => n !== 1)), { lead: true, quotes: real ? [{ source: 1, text: String(x.phrase).trim() }] : [] }); }));
+      add('המהלך', [one(a.move)]); add('מה יוצא מזה', [one(a.result)]);
+      if ((a.words || []).length) out.push({ title: 'מילים וראשי תיבות', text: '', sources: [], quotes: [], words: a.words.map((w) => [say(w.word), say(w.means)]).filter((w) => w[0] && w[1]) });
+      add('מה לא ברור', [one(a.unsure)]);
+      if (!out.length) throw new BotError('לא התקבל הסבר. נסה שוב.', 'format');
+      const used = [1, ...new Set(out.flatMap((p) => p.sources).filter((n) => n !== 1))], at = new Map(used.map((n, i) => [n, i + 1]));
+      const view = (s) => ({ id: s.id, type: s.type, bookId: s.bookId, bookUid: s.bookUid, index: s.index, title: s.reference, text: s.text, area: s.area, ...(s.key ? { key: s.key } : {}) });
+      for (const p of out) { p.sources = p.sources.map((n) => at.get(n)); }
+      return { explain: true, paragraphs: out, sources: used.map((n) => view(sources[n - 1])), near: [], also: sources.map((s, i) => [s, i + 1]).filter(([, n]) => !at.has(n)).map(([s]) => view(s)), missing: [], scanned: sources.length, steps, model: a.model };
+    }
+
     async function open(source, quote) {
       // בספר סרוק החיפוש סופר עמודים מ-0, ופתיחת הספר סופרת מ-1.
       const index = source.type === 'pdf' ? source.index + 1 : source.index;
@@ -624,7 +658,7 @@
       if (!(await rpc('reader.openBook', args))) throw new BotError('הספר לא נמצא בספרייה.', 'book');
     }
 
-    return { ask, listModels, open };
+    return { ask, explain, listModels, open };
   }
 
   root.OtzariaBot = { createBot, normalize, cleanQuery, quoteAppears, cleanText, BotError, DEFAULT_MODEL, AUTO, freeOrder, DEPTHS, DEFAULT_DEPTH };
