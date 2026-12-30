@@ -1,7 +1,7 @@
 // הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
 (function (root) {
   'use strict';
-  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, EACH_RULES, MERGE_RULES, MORE_RULES, EXPLAIN_PLAN, EXPLAIN_RULES } = root.BotSettings;
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, EACH_RULES, MERGE_RULES, MORE_RULES, EXPLAIN_PLAN, EXPLAIN_RULES, EXPLAIN_CHECK } = root.BotSettings;
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -145,7 +145,7 @@
   const PIECE = { type: 'OBJECT', properties: { text: { type: 'STRING' }, sources: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['text', 'sources'] };
   const EXPLAIN_SCHEMA = { type: 'OBJECT', properties: {
     gist: { type: 'STRING' }, background: { type: 'ARRAY', items: PIECE },
-    steps: { type: 'ARRAY', items: { type: 'OBJECT', properties: { phrase: { type: 'STRING' }, text: { type: 'STRING' }, sources: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['phrase', 'text', 'sources'], propertyOrdering: ['phrase', 'text', 'sources'] } },
+    steps: { type: 'ARRAY', items: { type: 'OBJECT', properties: { n: { type: 'INTEGER' }, text: { type: 'STRING' }, sources: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['n', 'text', 'sources'], propertyOrdering: ['n', 'text', 'sources'] } },
     move: { type: 'STRING' }, result: { type: 'STRING' },
     words: { type: 'ARRAY', items: { type: 'OBJECT', properties: { word: { type: 'STRING' }, means: { type: 'STRING' } }, required: ['word', 'means'] } },
     unsure: { type: 'STRING' },
@@ -231,14 +231,14 @@
 
     async function generateWith(model, cfg, system, contents, schema, signal, job) {
       const request = (thinking) => ({
-        method: 'POST', timeoutMs: job === 'plan' ? 40000 : job === 'part' ? 110000 : 75000,
+        method: 'POST', timeoutMs: job === 'plan' ? 40000 : job === 'part' || job === 'explain' ? 110000 : 75000,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents,
           generationConfig: Object.assign({ responseMimeType: 'application/json', responseSchema: schema }, thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
         }),
       });
-      let options = request(/^gemini-[3-9]/.test(model) ? 'low' : '');
+      let options = request(/^gemini-[3-9]/.test(model) ? (job === 'explain' ? 'high' : 'low') : '');
       const url = API + '/' + encodeURIComponent(model) + ':generateContent';
       let res = await http(url, cfg.key, options, signal);
       if (res.status === 400 && /thinking/i.test(res.body)) { options = request(''); res = await http(url, cfg.key, options, signal); }
@@ -624,6 +624,18 @@
       };
     }
 
+    // חלוקת הקטע לחלקים: בסוף משפט, ובמשפט ארוך לפני מילה שפותחת עניין חדש
+    const TURN = /^(אבל|אלא|ועיין|ואין|ואי|ואם|ולכן|וא"כ|ואפשר|ונראה|ונ"ל|ולענ"ד|ולפי|ולפ"ז|ולמה|ומה|ומעשה|ובזה|ובט"ז|וכתב|וכתבו|והנה|והא|והרי|וה"ה|וי"ל|וק"ל|דהא|דהרי|דכיון|דהתם|דכתיב|כיון|ומיהו|ועוד|ותירץ|ותי'|וקשה|והקשה|וא"ת|לפיכך|משום|מיהו|הלכך)$/;
+    function pieces(text) {
+      const out = [];
+      for (const part of String(text).split(/(?<=[.:?!])\s+/)) {
+        const w = part.split(/\s+/).filter(Boolean); let from = 0;
+        while (w.length - from > 26) { let at = -1; for (let i = from + 8; i <= from + 26 && i < w.length - 4; i++) if (TURN.test(w[i].replace(/[״“”]/g, '"').replace(/[׳’]/g, "'").replace(/[,;]$/, ''))) at = i; if (at < 0) { at = from + 20; while (/^(ז["״]ל|ו?כו|שם|ע["״]ש|עיין)/.test(w[at] || '')) at++; } out.push(w.slice(from, at).join(' ')); from = at; }
+        const rest = w.slice(from).join(' '); if (out.length && w.length < 4) out[out.length - 1] += ' ' + rest; else if (rest) out.push(rest);
+      }
+      return out;
+    }
+
     // הסבר של קטע אחד. material מביא את הקטע בהקשרו, ואת מה שהמחבר עומד עליו
     async function explain(cfg, passage, { material, onStep = () => {}, signal }) {
       const marks = (t) => String(t || '').replace(/([א-ת])"(?=[א-ת])/g, '$1״'), say = (t) => tidy(t).replace(/(^|[^א-ת])([ובלמשכ]?)יהוה(?![א-ת])/g, '$1$2ה׳');
@@ -632,13 +644,18 @@
       const plan = cleanPlan(raw.refs, raw.searches, [], false); plan.searches = plan.searches.slice(0, 3);
       const { sources, steps } = await material(plan, onStep, signal);
       onStep('קרא ' + sources.length + ' מקורות, ומסביר את הקטע');
-      const block = sources.map((s, i) => '[' + (i + 1) + '] ' + (s.area ? s.area + ': ' : '') + s.reference + '\n' + s.text).join('\n\n');
-      const a = await generate(cfg, EXPLAIN_RULES, [{ role: 'user', parts: [{ text: marks('הקטע שצריך להסביר' + (passage.where ? ', ' + passage.where : '') + ':\n' + passage.text + '\n\nהמקורות:\n' + block) }] }], EXPLAIN_SCHEMA, signal, 'answer');
+      const block = sources.map((s, i) => '[' + (i + 1) + '] ' + (s.area ? s.area + ': ' : '') + s.reference + '\n' + s.text).join('\n\n'), parts = pieces(passage.text);
+      const text = marks('הקטע שצריך להסביר' + (passage.where ? ', ' + passage.where : '') + ', ב-' + parts.length + ' חלקים:\n' + parts.map((t, i) => '(' + (i + 1) + ') ' + t).join('\n') + '\n\nהמקורות:\n' + block), turn = (t) => ({ role: 'user', parts: [{ text: t }] });
+      const draft = await generate(cfg, EXPLAIN_RULES, [turn(text)], EXPLAIN_SCHEMA, signal, 'explain');
+      onStep('בודק את ההסבר מול המקורות');
+      const lost = parts.map((_, i) => i + 1).filter((n) => !(draft.steps || []).some((x) => x.n === n && x.text));
+      let a = draft; try { const b = await generate(cfg, EXPLAIN_RULES + '\n\n' + EXPLAIN_CHECK, [turn(text + '\n\nהטיוטה:\n' + JSON.stringify(Object.assign({}, draft, { model: undefined })) + (lost.length ? '\n\nבטיוטה חסרים חלקים: ' + lost.join(', ') : ''))], EXPLAIN_SCHEMA, signal, 'explain'); if ((b.steps || []).length >= (draft.steps || []).length * 0.7 && b.gist) a = b; } catch (e) { if (e.code === 'aborted') throw e; }
+      const told = new Map([...(draft.steps || []), ...(a.steps || [])].filter((x) => x.text).map((x) => [x.n, x]));
       const ids = (l) => [...new Set(l || [])].filter((n) => sources[n - 1]), out = [], add = (title, list) => list.filter((p) => p.text || p.quotes.length).forEach((p, i) => out.push(i ? p : Object.assign(p, { title })));
-      const one = (text, src) => ({ text: say(text), sources: ids(src), quotes: [] });
+      const one = (text, src) => ({ text: say(text).replace(/\s*\((?:ראה )?מקורו?ת? [\d, ו-]+\)/g, ''), sources: ids(src), quotes: [] });
       add('בקצרה', [one(a.gist, [1])]);
       add('מה צריך לדעת קודם', (a.background || []).map((b) => one(b.text, b.sources)));
-      add('הקטע לפי הסדר', (a.steps || []).map((x) => { const real = quoteAppears(x.phrase, passage.text) || quoteAppears(x.phrase, sources[0].text); return Object.assign(one(x.text, ids(x.sources).filter((n) => n !== 1)), { lead: true, quotes: real ? [{ source: 1, text: String(x.phrase).trim() }] : [] }); }));
+add('הקטע לפי הסדר', parts.map((t, i) => { const x = told.get(i + 1); return Object.assign(one(x ? x.text : '', x ? ids(x.sources).filter((n) => n !== 1) : []), { lead: true, quotes: [{ source: 1, text: t }] }); }));
       add('המהלך', [one(a.move)]); add('מה יוצא מזה', [one(a.result)]);
       if ((a.words || []).length) out.push({ title: 'מילים וראשי תיבות', text: '', sources: [], quotes: [], words: a.words.map((w) => [say(w.word), say(w.means)]).filter((w) => w[0] && w[1]) });
       add('מה לא ברור', [one(a.unsure)]);
