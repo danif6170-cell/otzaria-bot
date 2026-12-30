@@ -91,11 +91,11 @@ export async function similar(word) { // כתיב דומה, ואותיות שה�
 // הצעת תיקון למילה שכמעט אינה קיימת
 export async function correct(word) { const { count, list } = await similar(word); const best = list.map(([x, n, k]) => [x, n * (k > 1 ? 4 : 1)]).sort((a, b) => b[1] - a[1])[0]; return count < 12 && best && best[1] > Math.max(60, count * 40) ? best[0] : ''; }
 // תיקון טקסט של סריקה: בדפוסים רבים הזיהוי מחליף ה באות כ, ע באות פ, ם באות ס, וסוף "ין" באות ק. מילה מתוקנת רק כשהצורה האחרת שכיחה בספרייה הרבה יותר
-const SWAP = { כ: ['ה', 'ב'], ס: ['ם', 'ט', 'ה'], פ: ['ע'], ק: ['ין', 'ון'], ץ: ['ין', 'ון'], ט: ['וי', 'נו', 'ע'], ג: ['ב', 'נ'], מ: ['ט'], נ: ['ל'], ר: ['ד'], ת: ['ח'], ח: ['ת'] };
-export async function repair(text) {
+const SWAP = { כ: ['ה', 'ב'], ס: ['ם', 'ט', 'ה'], פ: ['ע'], ק: ['ין', 'ון'], ץ: ['ין', 'ון'], ט: ['וי', 'נו', 'ע'], ג: ['ב', 'נ'], מ: ['ט'], ר: ['ד'], ת: ['ח'], ח: ['ת'] };
+export async function repair(text, sure = 4.5) {
   const d = await dictionary(), had = new Map(), n = (w) => { let v = had.get(w); if (v == null) had.set(w, v = lookup(d, w)); return v; }; let all = 0, bad = 0;
   const fix = (w) => {
-    const base = n(w), limit = w.length > 9 ? 2 : 4; let best = [w, Math.log2(1 + base) + 4.5]; if (base > 20000) return w;
+    const base = n(w), limit = w.length > 9 ? 2 : 4; let best = [w, Math.log2(1 + base) + sure]; if (base > 20000) return w;
     const go = (i, head, k) => {
       if (i === w.length) { if (k) { const c = n(head), v = Math.log2(1 + c) - k * 0.8; if (c > 12 && v > best[1]) best = [head, v]; } return; }
       go(i + 1, head + w[i], k); if (k < limit) for (const s of SWAP[w[i]] || []) { const end = i === w.length - 1; if ((s === 'ם' || (w[i] === 'ס' && s === 'ה') || w[i] === 'ק' || w[i] === 'ץ') && !end) continue; go(i + 1, head + s, k + ('כספקץ'.includes(w[i]) && s !== 'ב' ? 1 : 3)); }
@@ -106,5 +106,6 @@ export async function repair(text) {
     const m = /["״”“'׳]+/.exec(t), w = m ? t.slice(0, m.index) + t.slice(m.index + m[0].length) : t; if (w.length < 2) return t; all++;
     const f = fix(w); if (f === w) return t; bad++; if (!m) return f; const tail = t.length - m.index - m[0].length, cut = f.length - tail; return `${f.slice(0, cut)}״${f.slice(cut)}`;
   });
-  return { text: out, share: all ? bad / all : 0, bad };
+  const share = all ? bad / all : 0; if (sure > 2 && share > 0.12) { const again = await repair(out, 2), t = [[/כ ק[׳']/g, 'הק׳'], [/כי כ/g, 'היה'], [/([א-ת]?)יטלק/g, '$1יכולין'], [/([ו]?)כא/g, '$1הא'], [/([ו]?)כי׳/g, '$1הי׳'], [/([א-ת]{0,2})כפה שאסר/g, '$1הפה שאסר']].reduce((x, [a, b]) => x.replace(new RegExp(`(?<![א-ת״׳'])${a.source}(?![א-ת״׳'])`, 'g'), b), again.text); return { text: t, share, bad }; } // דף משובש מאוד: מספיק גם יתרון קטן יותר
+  return { text: out, share, bad };
 }
