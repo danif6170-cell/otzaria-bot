@@ -17,6 +17,14 @@ const known = new Map();
 const garbled = (t) => { const w = t.replace(/["'׳״”“’]/g, '').split(/[^א-ת]+/).filter(Boolean), bad = w.filter((x) => /^(ו?[דלבמ]?)(ככא|כוי|כויא|כוא|כיא|כוכ|כיכ|כוס|כיס|זכ|שכם|שכוא|שכיא|כרי|כנכ|כגמ|כתוס|כרמבם|ככי|ככל|ליכ|בכו|מכא|כאי)$/.test(x) && !/^(ככל|ובכו|בכו|כיס)$/.test(x)).length; return bad >= 2 && bad / w.length > 0.02; };
 // הקריאה מהדף היא של אותו קטע, ולא של שכנו: משווים בלי האותיות שהזיהוי מחליף
 const alike = (a, b) => { const same = { ה: 'כ', ב: 'כ', ח: 'ת', ם: 'ס', ט: 'ס', ן: 'ו', ז: 'ו', ד: 'ר', ך: 'ר' }, two = (t) => { const s = [...t].filter((c) => /[א-ת]/.test(c)).map((c) => same[c] || c).join(''); return [s.length, new Set([...s].slice(1).map((c, i) => s[i] + c + (s[i + 2] || '')))]; }, [n, x] = two(a), [m, y] = two(b); if (!m || m < n * 0.5 || m > n * 1.8 + 20) return false; let k = 0; for (const c of x) if (y.has(c)) k++; return k / x.size > 0.35; };
+// קריאת תמונה של קטע מסריקה, לחלון "סמן קטע"
+let reader = null;
+export async function readShot({ text, where, images }) {
+  reader ||= window.OtzariaBot.createBot((method, p) => (async function* () { const r = await fetch(GEMINI ? p.url.replace('https://generativelanguage.googleapis.com', GEMINI) : p.url, { method: p.method, headers: p.headers, body: p.body, signal: AbortSignal.timeout(p.timeoutMs || 60000) }), body = await r.text(); yield { type: 'response', status: r.status }; yield { type: 'data', body }; })());
+  let k = known.get(FREE_KEY); if (!k || Date.now() - k.at > 864e5) known.set(FREE_KEY, k = { models: await reader.listModels(FREE_KEY), at: Date.now() });
+  const r = await reader.read({ key: FREE_KEY, model: 'auto', models: k.models, fast: true }, { text, where, images }, { aborted: false });
+  return !r.text || (text && !alike(text, r.text)) ? null : { text: r.text, unclear: r.unclear };
+}
 export async function ask(question, history, { guest, pay, more, passage }, onStep, signal) {
   const allow = (b) => !(guest && b.lock), hit = async ({ book, index }) => ({ id: book.id, bookId: book.id, bookUid: `id:${book.id}`, type: 'text', source: 'library', title: book.title, index, text: '', reference: await where(book, index) });
   const tries = [];

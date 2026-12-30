@@ -222,6 +222,12 @@ const api = {
     catch (e) { undo(); if (u.r === 'guest' && pay) save(); if (!e.code) console.error('ask', e); res.write(`${JSON.stringify({ error: e.code ? e.message : 'התשובה נכשלה. נסה שוב' })}\n`); } finally { clearInterval(beat); res.end(); }
     return null;
   },
+  // הטקסט של קטע שסומן בסריקה, כפי שהבינה קוראת אותו מהתמונה
+  async 'POST read'(u, q) {
+    if (LOCAL || !bot.free()) throw new Refuse(503, 'הקריאה אינה זמינה'); const p = part({ ...q, text: q.text || '--' }); if (!p.images.length) throw new Refuse(400, 'אין תמונה');
+    if (u.r === 'guest' && !limit(`r:${u.id}`, 60, DAY)) throw new Refuse(429, 'הגעת למכסת הקריאות להיום');
+    try { return (await bot.readShot({ text: q.text ? p.text : '', where: p.where, images: p.images.slice(0, 1) })) || { text: '' }; } catch (e) { if (!e.code) console.error('read', e); throw new Refuse(503, e.code ? e.message : 'הקריאה נכשלה'); }
+  },
   async 'POST upload'(u, q) {
     const ext = clean(q.ext, 6).toLowerCase(), size = Number(q.size), title = clean(q.title, 200); if (!['.pdf', '.docx', '.txt', '.epub'].includes(ext) || !(size > 0) || !title) throw new Refuse(400, 'קובץ לא מתאים');
     let a = null, g = null;
@@ -303,7 +309,7 @@ http.createServer(async (req, res) => {
     }
     const f = Object.hasOwn(api, `${req.method} ${name}`) && api[`${req.method} ${name}`]; if (!f) throw new Refuse(404, 'לא נמצא');
     if (u?.r === 'guest' && !limit(`api:${u.id}`, 600, 36e5)) throw new Refuse(429, 'יותר מדי פעולות. נסה שוב בעוד שעה');
-    const answer = await f(u, post ? JSON.parse((await body(req, name === 'ask' ? 9e6 : 6e5)).toString() || '{}') : url.searchParams, { req, res });
+    const answer = await f(u, post ? JSON.parse((await body(req, name === 'ask' || name === 'read' ? 9e6 : 6e5)).toString() || '{}') : url.searchParams, { req, res });
     if (answer) await send(res, req, Buffer.from(JSON.stringify(answer)), 'application/json; charset=utf-8');
   } catch (e) {
     if (!e.status) console.error(req.method, req.url.split('?')[0], e); if (res.headersSent) { res.end(); return; }

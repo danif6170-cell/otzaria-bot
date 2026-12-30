@@ -515,9 +515,16 @@ function pickArea(text, done) {
 let snip, snipAt = null, snipRect = null;
 async function showSnip({ canvas, text }) {
   const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/png')); snip = blob;
-  $('snipImg').src = URL.createObjectURL(blob); $('snipText').value = text; $('snipStatus').className = ''; $('snipStatus').textContent = text ? '' : 'מזהה את הטקסט…'; $('explainText').hidden = !S.gemini || S.local; $('snip').showModal();
+  $('snipImg').src = URL.createObjectURL(blob); const box = $('snipText'), st = $('snipStatus'), ai = S.gemini && !S.local, tell = (t, bad) => { st.className = bad ? 'err' : ''; st.textContent = t; };
+  box.value = text; tell(ai ? 'קורא את הקטע מתוך התמונה. הטקסט יתוקן בעוד כמה שניות…' : text ? '' : 'מזהה את הטקסט…'); $('explainText').hidden = !ai; $('snip').showModal();
+  if (ai) {
+    let img = ''; for (const q of [0.85, 0.6, 0.35]) { img = canvas.toDataURL('image/jpeg', q).split(',')[1]; if (img.length < 2.8e6) break; }
+    const r = await call('read', { body: { text: text.slice(0, 4000), images: [img], where: S.book?.title || '' } }).catch((e) => { console.warn(e.message); return null; }); if (snip !== blob) return;
+    if (r?.text) { if (box.value === text) { box.value = r.text; tell(r.unclear ? `לא נקרא היטב: ${r.unclear}` : 'הטקסט נקרא מתוך התמונה'); } else tell(''); return; }
+    if (text) { tell('לא הצלחתי לקרוא את התמונה. זה הטקסט שבקובץ, וייתכנו בו שיבושים', true); return; }
+  }
   if (text) return;
-  try { const t = await recognize(canvas); if (snip !== blob) return; $('snipText').value = t; $('snipStatus').textContent = t ? '' : 'לא זוהה טקסט בקטע הזה'; } catch (e) { console.error(e); if (snip === blob) { $('snipStatus').className = 'err'; $('snipStatus').textContent = 'זיהוי הטקסט נכשל'; } }
+  try { const t = await recognize(canvas); if (snip !== blob) return; box.value = t; tell(t ? '' : 'לא זוהה טקסט בקטע הזה'); } catch (e) { console.error(e); if (snip === blob) tell('זיהוי הטקסט נכשל', true); }
 }
 $('copyImg').onclick = () => navigator.clipboard.write([new ClipboardItem({ 'image/png': snip })]).then(() => toast('התמונה הועתקה'), () => toast('הדפדפן חסם את ההעתקה'));
 $('saveImg').onclick = () => save(snip, 'קטע.png');
