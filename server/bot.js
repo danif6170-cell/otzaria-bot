@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { gather, original } from './wide.js';
 import { material } from './explain.js';
+import { repair } from './words.js';
 import { library, line, resolve, search, where } from './library.js';
 const root = new URL('../bot/', import.meta.url), FREE_KEY = (process.env.GEMINI_KEY || '').trim(), PAID_KEY = (process.env.GEMINI_KEY_ADMIN || '').trim();
 // המפתח בתשלום משמש את המנהל, ושאלות של אורחים שהמנהל אישר. מהחינמי לעולם לא עוברים אליו לבד.
@@ -13,17 +14,22 @@ const window = {}; const box = vm.createContext({ window, DOMParser, setTimeout,
 for (const f of ['settings.js', 'core.js']) vm.runInContext(readFileSync(new URL(f, root), 'utf8'), box, { filename: f });
 export const free = () => !!FREE_KEY, paid = () => !!PAID_KEY;
 const known = new Map();
-// טקסט של סריקה שהזיהוי שלה החליף בו אותיות: מילים שאינן קיימות, כמו "ככא" במקום "הכא"
-const garbled = (t) => { const w = t.replace(/["'׳״”“’]/g, '').split(/[^א-ת]+/).filter(Boolean), bad = w.filter((x) => /^(ו?[דלבמ]?)(ככא|כוי|כויא|כוא|כיא|כוכ|כיכ|כוס|כיס|זכ|שכם|שכוא|שכיא|כרי|כנכ|כגמ|כתוס|כרמבם|ככי|ככל|ליכ|בכו|מכא|כאי)$/.test(x) && !/^(ככל|ובכו|בכו|כיס)$/.test(x)).length; return bad >= 2 && bad / w.length > 0.02; };
 // הקריאה מהדף היא של אותו קטע, ולא של שכנו: משווים בלי האותיות שהזיהוי מחליף
 const alike = (a, b) => { const same = { ה: 'כ', ב: 'כ', ח: 'ת', ם: 'ס', ט: 'ס', ן: 'ו', ז: 'ו', ד: 'ר', ך: 'ר' }, two = (t) => { const s = [...t].filter((c) => /[א-ת]/.test(c)).map((c) => same[c] || c).join(''); return [s.length, new Set([...s].slice(1).map((c, i) => s[i] + c + (s[i + 2] || '')))]; }, [n, x] = two(a), [m, y] = two(b); if (!m || m < n * 0.5 || m > n * 1.8 + 20) return false; let k = 0; for (const c of x) if (y.has(c)) k++; return k / x.size > 0.35; };
+// קודם תיקון לפי מילון הספרייה, ואז הגהה של הבינה מול התמונה. אם הבינה לא ענתה, נשאר התיקון של המילון
+async function proof(b, cfg, p, signal) {
+  const clean = async (t) => { if (!t) return ''; const r = await repair(t); return r.bad > 1 && r.share > 0.03 ? r.text : t; }, first = p.text ? await repair(p.text) : { text: '' };
+  const r = await b.read(cfg, { ...p, text: first.text }, signal).catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; return null; });
+  if (r?.text && (!first.text || alike(first.text, r.text))) return { head: r.head, unclear: r.unclear, before: await clean(r.before), text: await clean(r.text), after: await clean(r.after) };
+  return first.text ? { head: '', unclear: '', before: '', after: '', text: first.text, partly: true } : null;
+}
 // קריאת תמונה של קטע מסריקה, לחלון "סמן קטע"
 let reader = null;
 export async function readShot({ text, where, images }) {
   reader ||= window.OtzariaBot.createBot((method, p) => (async function* () { const r = await fetch(GEMINI ? p.url.replace('https://generativelanguage.googleapis.com', GEMINI) : p.url, { method: p.method, headers: p.headers, body: p.body, signal: AbortSignal.timeout(p.timeoutMs || 60000) }), body = await r.text(); yield { type: 'response', status: r.status }; yield { type: 'data', body }; })());
   let k = known.get(FREE_KEY); if (!k || Date.now() - k.at > 864e5) known.set(FREE_KEY, k = { models: await reader.listModels(FREE_KEY), at: Date.now() });
-  const r = await reader.read({ key: FREE_KEY, model: 'auto', models: k.models, fast: true }, { text, where, images }, { aborted: false });
-  return !r.text || (text && !alike(text, r.text)) ? null : { text: r.text, unclear: r.unclear };
+  const r = await proof(reader, { key: FREE_KEY, model: 'auto', models: k.models, fast: true }, { text, where, images }, { aborted: false });
+  return r && { text: r.text, unclear: r.unclear, partly: !!r.partly };
 }
 export async function ask(question, history, { guest, pay, more, passage }, onStep, signal) {
   const allow = (b) => !(guest && b.lock), hit = async ({ book, index }) => ({ id: book.id, bookId: book.id, bookUid: `id:${book.id}`, type: 'text', source: 'library', title: book.title, index, text: '', reference: await where(book, index) });
@@ -51,11 +57,10 @@ export async function ask(question, history, { guest, pay, more, passage }, onSt
   if (!k || Date.now() - k.at > 864e5) known.set(key, k = { models: await bot.listModels(key), at: Date.now() });
   if (passage) {
     const cfg = { key, model: 'auto', models: k.models, fast: !pay }; let said = '', note = '';
-    if (passage.images.length || garbled(passage.text)) {
+    if (passage.images.length || (await repair(passage.text)).share > 0.06) {
       onStep(passage.images.length ? 'קורא את הדף מהסריקה עצמה' : 'מתקן את הטקסט המשובש');
-      const r = await bot.read(cfg, passage, signal).catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; return null; });
-      if (r && alike(passage.text, r.text)) { said = r.text; if (r.unclear) note = `מילים שלא נקראו היטב בסריקה: ${r.unclear}`; passage = { ...passage, text: r.text, where: [passage.where, r.head].filter(Boolean).join(', '), context: passage.images.length ? `${r.before} ${r.text} ${r.after}`.trim() : r.text, fixed: true }; }
-      else note = 'הטקסט שזוהה בסריקה משובש, ולא הצלחתי לקרוא את הדף עצמו. ההסבר נכתב לפי הטקסט המשובש, וייתכנו בו טעויות. אפשר לנסות שוב.';
+      const r = await proof(bot, cfg, passage, signal); said = r.text; if (r.unclear) note = `מילים שלא נקראו היטב בסריקה: ${r.unclear}`; else if (r.partly) note = 'הבינה לא הצליחה לקרוא את הדף עצמו, והטקסט תוקן לפי מילון בלבד. ייתכן שנשארו בו טעויות של זיהוי.';
+      const page = passage.context && !r.before && !r.after ? (await repair(passage.context)).text : ''; passage = { ...passage, text: r.text, where: [passage.where, r.head].filter(Boolean).join(', '), context: page || `${r.before} ${r.text} ${r.after}`.trim(), fixed: true };
       delete passage.images;
     }
     const m = await material(passage, { allow }); // קודם מוצאים את הקטע בספר, כדי לדעת על מה הוא נכתב

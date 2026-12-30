@@ -520,7 +520,7 @@ async function showSnip({ canvas, text }) {
   if (ai) {
     let img = ''; for (const q of [0.85, 0.6, 0.35]) { img = canvas.toDataURL('image/jpeg', q).split(',')[1]; if (img.length < 2.8e6) break; }
     const r = await call('read', { body: { text: text.slice(0, 4000), images: [img], where: S.book?.title || '' } }).catch((e) => { console.warn(e.message); return null; }); if (snip !== blob) return;
-    if (r?.text) { if (box.value === text) { box.value = r.text; tell(r.unclear ? `לא נקרא היטב: ${r.unclear}` : 'הטקסט נקרא מתוך התמונה'); } else tell(''); return; }
+    if (r?.text) { if (box.value === text) { box.value = r.text; tell(r.unclear ? `לא נקרא היטב: ${r.unclear}` : r.partly ? 'הטקסט תוקן לפי מילון. ייתכן שנשארו טעויות' : 'הטקסט תוקן והוגה מול התמונה'); } else tell(''); return; }
     if (text) { tell('לא הצלחתי לקרוא את התמונה. זה הטקסט שבקובץ, וייתכנו בו שיבושים', true); return; }
   }
   if (text) return;

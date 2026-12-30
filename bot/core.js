@@ -242,7 +242,7 @@
           generationConfig: Object.assign({ responseMimeType: 'application/json', responseSchema: schema }, thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
         }),
       });
-      let options = request(/^gemini-[3-9]/.test(model) ? (job === 'explain' ? 'high' : 'low') : '');
+      let options = request(/^gemini-[3-9]/.test(model) ? (job === 'explain' ? 'high' : job === 'read' ? 'medium' : 'low') : '');
       const url = API + '/' + encodeURIComponent(model) + ':generateContent';
       let res = await http(url, cfg.key, options, signal);
       if (res.status === 400 && /thinking/i.test(res.body)) { options = request(''); res = await http(url, cfg.key, options, signal); }
@@ -642,7 +642,7 @@
 
     // קטע מתוך סריקה: הטקסט שבקובץ משובש, ולכן קוראים את הדף עצמו
     async function read(cfg, { text, where, images }, signal) {
-      const parts = [{ text: (where ? 'הספר: ' + where + '\n' : '') + 'הטקסט המשובש של הקטע:\n' + text }];
+      const parts = [{ text: (where ? 'הספר: ' + where + '\n' : '') + (text ? 'ההעתקה של הקטע:\n' + text : 'אין העתקה. העתק את הקטע שבתמונה הראשונה.') }];
       for (const data of images || []) parts.push({ inlineData: { mimeType: 'image/jpeg', data } });
       const r = await generate(cfg, READ_RULES, [{ role: 'user', parts }], READ_SCHEMA, signal, 'read'), one = (t) => String(t || '').replace(/\s+/g, ' ').trim();
       return { head: one(r.head), before: one(r.before), text: one(r.text), after: one(r.after), unclear: one(r.unclear) };
