@@ -146,3 +146,9 @@ mark.ref{background:none;color:var(--main);cursor:pointer;border-bottom:1px dott
 #navBody h3{margin:10px 8px 4px;font-size:14px;color:var(--main)}
 .talk h3{font-size:16px;color:var(--main);margin:22px 0 2px}.talk .srcs{margin-top:12px}.talk .srcs h4{margin:14px 0 4px;font-size:14px;color:var(--main)}.talk .srcs>summary{font-weight:600}.talk .srcs .hit span{display:block;font-size:17px}.talk>div>.tonal{margin:14px 0}
 .talk blockquote.lead{margin:18px 0 4px}.talk dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;font-size:16px;line-height:1.6;margin:8px 0}.talk dt{font-weight:600}.talk dd{margin:0}
+
+#text>div[data-line].chosen{background:var(--ask);box-shadow:0 0 0 6px var(--ask);border-radius:3px}
+#sideBody.around{font:15px/1.5 "Segoe UI",Rubik,Arial,sans-serif}.around .pair{gap:5px}.around .pair button{padding:3px 10px;font-size:14px}.around .top1{padding-bottom:7px;border-bottom:1px solid var(--line)}.around .grp{margin-top:7px;align-items:center}.around .grp span{font-size:13px;color:var(--soft)}.around details .pair button:not(.mini){padding:1px 8px;font-size:13px}.around summary{cursor:pointer;color:var(--main);font-size:14px;margin-top:7px}
+.around .mini{border:0;color:var(--main);padding:3px 8px;font:13px/1.5 "Segoe UI",Rubik,Arial,sans-serif;text-align:right}
+.card1{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}.card1 header{all:unset;display:flex;align-items:center;justify-content:space-between}.card1 .name1{border:0;padding:2px 6px;margin-inline-start:-6px;font-weight:600;font-size:16px;color:var(--main)}.card1.locked{user-select:none}
+.card1 .say{font:20px/1.55 var(--book);text-align:justify;margin:2px 0 7px}.card1 .say h1,.card1 .say h2,.card1 .say h3{font-size:1.1em}.card1 .inner{margin:2px 0 10px;padding:0 12px 8px;background:var(--panel);border-radius:8px}.card1 .inner .card1:first-child{border:0;margin:0}.card1 .inner .say{font-size:18px}

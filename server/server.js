@@ -12,6 +12,7 @@ import * as dict from './words.js';
 import * as scans from './scans.js';
 import * as bot from './bot.js';
 import * as hebrew from './hebrew.js';
+import { around } from './around.js';
 import * as local from './local.js';
 import * as update from './update.js';
 
@@ -161,6 +162,12 @@ const api = {
     const kinds = await linkKinds(), seen = new Set(), all = [...d.o.filter((x) => x[0] === n).map((x) => [...x, 1]), ...d.i.filter((x) => x[0] === n).map((x) => [...x.slice(0, 4), 0])].map((x) => ({ book: byId.get(x[1]), line: x[2], kind: kinds[x[3]] || '', out: x.at(-1) })).filter((x) => { const k = x.book && `${x.book.id}/${x.line}`; return k && !(u.r !== 'admin' && x.book.lock) && !seen.has(k) && seen.add(k); });
     const main = (x) => (/COMMENTARY|TARGUM/.test(x.kind) ? 1 : 0); all.sort((x, y) => main(x) - main(y) || y.out - x.out || y.book.basic - x.book.basic || x.book.at - y.book.at || x.line - y.line);
     return { links: await Promise.all(all.slice(0, 80).map(async (x) => ({ id: `t-${x.book.id}`, line: x.line, kind: main(x) ? 'מפרשים' : x.out ? 'מקורות' : 'מי הביא את זה', at: await where(x.book, x.line), text: bare(await line(x.book.id, x.line)).replace(/\s+/g, ' ').slice(0, 220) }))), more: Math.max(0, all.length - 80) };
+  },
+  // המפרשים שעל שורה אחת, עם הטקסט של מי שהלומד בחר
+  async 'GET around'(u, q) {
+    if (u.r === 'guest' && !limit(`ar:${u.id}`, 900, 36e5)) throw new Refuse(429, 'יותר מדי לחיצות. נסה שוב בעוד שעה');
+    const { byId } = await library(), b = byId.get(Number(q.get('book'))), n = Math.max(0, Number(q.get('line')) || 0); if (!b || (u.r !== 'admin' && b.lock)) throw new Refuse(404, 'הספר לא נמצא');
+    const names = (k) => String(q.get(k) || '').slice(0, 1500).split('|').filter(Boolean).slice(0, 60); return around(b, n, { add: names('add'), off: names('off'), all: q.get('all') === '1', admin: u.r === 'admin' });
   },
   // "שו"ע או"ח סימן א" ← המקום בספרייה
   async 'GET resolve'(u, q) { const r = (await resolve(clean(q.get('q'), 120))).filter(({ book }) => u.r === 'admin' || !book.lock); return { hits: await Promise.all(r.slice(0, 3).map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index) }))) }; },

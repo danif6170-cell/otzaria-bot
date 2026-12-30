@@ -300,7 +300,7 @@ function route() {
   if (S.book?.id === id) return;
   const b = byId(id); if (b) open(b, Number(at) || 0);
 }
-const X = setup({ S, $, el, icon, keep, toast, open, pdf: () => pdf(), byId: (id) => byId(id), under, screen, showHome, showLibrary, refresh, paint, buildTools, buildShortcuts, plain, gz, call, author, pick, sendAsk, explainMarked: () => explainMarked(), safe, frame, pickArea, search });
+const X = setup({ S, $, el, icon, keep, toast, open, pdf: () => pdf(), byId: (id) => byId(id), under, screen, showHome, showLibrary, refresh, paint, buildTools, buildShortcuts, plain, gz, call, author, pick, sendAsk, sendExplain, explainMarked: () => explainMarked(), safe, frame, pickArea, search });
 window.addEventListener('hashchange', route);
 // ---------- ספר שני לצד הראשון ----------
 S.split = window.parent !== window && new URLSearchParams(location.search).has('second'); if (S.split) document.documentElement.classList.add('second');
