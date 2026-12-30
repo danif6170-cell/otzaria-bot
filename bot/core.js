@@ -209,14 +209,17 @@
     async function generate(cfg, system, contents, schema, signal, job) {
       if (cfg.model !== AUTO) return generateWith(cfg.model || DEFAULT_MODEL, cfg, system, contents, schema, signal, job);
       const order = freeOrder(cfg.models, job === 'part' && cfg.fast ? 'plan' : job); // בחינם החלקים נקראים במודל המהיר, שהמכסה שלו גדולה
+      const until = cfg.fast && job === 'explain' ? Date.now() + 80000 : 0; // בחינם: המודלים החזקים מקבלים יחד 80 שניות, ואז עוברים למהיר
       let last = null, slow = 0;
       const queue = order.filter((m) => !(resting.get(m) > Date.now()));
       while (queue.length) {
-        const model = queue.shift();
-        try { return await generateWith(model, cfg, system, contents, schema, signal, job); } catch (e) {
+        if (until && until - Date.now() < 15000) queue.sort((a, b) => (rankModel(b) === 2) - (rankModel(a) === 2));
+        const model = queue.shift(), strong = until && rankModel(model) !== 2;
+        try { return await generateWith(model, cfg, system, contents, schema, signal, job, strong ? Math.max(15000, until - Date.now()) : 0); } catch (e) {
           if (['aborted', 'key', 'network', 'permission', 'blocked'].includes(e.code)) throw e;
           if (e.code === 'quota') resting.set(model, Date.now() + (e.daily ? 3600000 : 60000));
           if (e.code === 'model') resting.set(model, Date.now() + 86400000);
+          if (e.code === 'server' && strong) resting.set(model, Date.now() + 300000);
           if (e.code === 'timeout') { // מודל תקוע: עוברים למודל הקל והמהיר, ולא ממתינים לכל הרשימה
             resting.set(model, Date.now() + 600000);
             if (++slow >= 3) throw e;
@@ -229,9 +232,9 @@
       throw new BotError('המכסה החינמית של כל המודלים נגמרה כרגע. נסה שוב בעוד דקה. אם זה חוזר, המכסה היומית תתחדש מחר בבוקר.', 'quota');
     }
 
-    async function generateWith(model, cfg, system, contents, schema, signal, job) {
+    async function generateWith(model, cfg, system, contents, schema, signal, job, most = 0) {
       const request = (thinking) => ({
-        method: 'POST', timeoutMs: job === 'plan' ? 40000 : job === 'part' || job === 'explain' ? 110000 : 75000,
+        method: 'POST', timeoutMs: most ? most : job === 'plan' ? 40000 : job === 'part' || job === 'explain' ? 110000 : 75000,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents,
@@ -242,7 +245,7 @@
       const url = API + '/' + encodeURIComponent(model) + ':generateContent';
       let res = await http(url, cfg.key, options, signal);
       if (res.status === 400 && /thinking/i.test(res.body)) { options = request(''); res = await http(url, cfg.key, options, signal); }
-      if (res.status >= 500) { await sleep(1500); res = await http(url, cfg.key, options, signal); }
+      if (res.status >= 500 && !most) { await sleep(1500); res = await http(url, cfg.key, options, signal); }
       if (res.status !== 200) throw httpError(res.status, res.body);
       let text = '';
       try {
@@ -630,7 +633,7 @@
       const out = [];
       for (const part of String(text).split(/(?<=[.:?!])\s+/)) {
         const w = part.split(/\s+/).filter(Boolean); let from = 0;
-        while (w.length - from > 26) { let at = -1; for (let i = from + 8; i <= from + 26 && i < w.length - 4; i++) if (TURN.test(w[i].replace(/[״“”]/g, '"').replace(/[׳’]/g, "'").replace(/[,;]$/, ''))) at = i; if (at < 0) { at = from + 20; while (/^(ז["״]ל|ו?כו|שם|ע["״]ש|עיין)/.test(w[at] || '')) at++; } out.push(w.slice(from, at).join(' ')); from = at; }
+        while (w.length - from > 26) { let at = -1; for (let i = from + 8; i <= from + 26 && i < w.length - 4; i++) if (TURN.test(w[i].replace(/[״“”]/g, '"').replace(/[׳’]/g, "'").replace(/[,;]$/, ''))) at = i; if (at < 0) { if (w.length - from <= 34) break; at = from + 20; while (/^(ז["״]ל|ו?כו|שם|ע["״]ש|עיין)/.test(w[at] || '')) at++; while (/^(ו?לא|אין|אם|על|של|כל|אל|את|מה|מן|כמו|או|ד?לא|יש)$/.test(w[at - 1])) at--; } out.push(w.slice(from, at).join(' ')); from = at; }
         const rest = w.slice(from).join(' '); if (out.length && w.length < 4) out[out.length - 1] += ' ' + rest; else if (rest) out.push(rest);
       }
       return out;
@@ -638,7 +641,7 @@
 
     // הסבר של קטע אחד. material מביא את הקטע בהקשרו, ואת מה שהמחבר עומד עליו
     async function explain(cfg, passage, { material, onStep = () => {}, signal }) {
-      const marks = (t) => String(t || '').replace(/([א-ת])"(?=[א-ת])/g, '$1״'), say = (t) => tidy(t).replace(/(^|[^א-ת])([ובלמשכ]?)יהוה(?![א-ת])/g, '$1$2ה׳');
+      const marks = (t) => String(t || '').replace(/([א-ת])"(?=[א-ת])/g, '$1״'), say = (t) => tidy(t).replace(/שיהכל/g, 'שיוכל').replace(/(^|[^א-ת])([ובלמשכ]?)יהוה(?![א-ת])/g, '$1$2ה׳');
       onStep('קורא את הקטע');
       const raw = await generate(cfg, PLAN_PROMPT + '\n\n' + EXPLAIN_PLAN, [{ role: 'user', parts: [{ text: (passage.where ? 'המקום: ' + passage.where + '\n' : '') + 'הקטע:\n' + marks(passage.text) + (passage.context ? '\n\nמה שסביבו:\n' + marks(passage.context) : '') }] }], PLAN_SCHEMA, signal, 'plan').catch((e) => { if (['aborted', 'key', 'quota'].includes(e.code)) throw e; return {}; });
       const plan = cleanPlan(raw.refs, raw.searches, [], false); plan.searches = plan.searches.slice(0, 3);
