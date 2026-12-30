@@ -63,10 +63,15 @@ export async function ask(question, history, { guest, pay, more, passage }, onSt
       const page = passage.context && !r.before && !r.after ? (await repair(passage.context)).text : ''; passage = { ...passage, text: r.text, where: [passage.where, r.head].filter(Boolean).join(', '), context: page || `${r.before} ${r.text} ${r.after}`.trim(), fixed: true };
       delete passage.images;
     }
+    if (!passage.by && passage.book) passage.by = (await library()).byId.get(passage.book)?.author || '';
     const m = await material(passage, { allow }); // קודם מוצאים את הקטע בספר, כדי לדעת על מה הוא נכתב
-    const turn = await bot.explain(cfg, { ...m.passage, note }, { material: m.collect, onStep, signal });
+    const turn = await bot.explain(cfg, { ...m.passage, note, by: passage.by }, { material: m.collect, onStep, signal });
     for (const p of turn.paragraphs) for (const q of p.quotes) q.text = await original(q.text, turn.sources[q.source - 1]).catch(() => q.text);
-    return { tries, ...turn, ...(said ? { said } : {}) };
+    return { tries, ...turn, passage: m.passage.text, by: passage.by, ...(said ? { said } : {}) };
+  }
+  if (!more && history.some((h) => h.explain)) {
+    const cfg = { key, model: 'auto', models: k.models, fast: !pay }, turn = await bot.follow(cfg, question, history, signal, onStep).catch((e) => { if (['aborted', 'key', 'quota'].includes(e.code)) throw e; return null; });
+    if (turn) return { tries, ...turn };
   }
   const wide = async (plan, have, step, sig, reply) => gather({ ...plan, seen: [...(more?.seen || []), ...have.map((s) => `${s.bookId}|${s.index}`)], allow, most: reply ? 45 : 170, scanned: reply ? 12 : 45 }, step, sig);
   const turn = await bot.ask({ key, model: 'auto', models: k.models, style: '', depth: 0, fast: !pay }, question, more ? [] : history, { onStep, signal, reply: !more && history.length > 0, gather: wide, more });
