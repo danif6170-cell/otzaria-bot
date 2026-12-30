@@ -141,6 +141,21 @@ export class PdfView {
     const text = c.items.filter((i) => { const [px, py] = one.convertToViewportPoint(i.transform[4] + i.width / 2, i.transform[5] + i.height / 2); return px >= x * one.width && px <= (x + w) * one.width && py >= y * one.height && py <= (y + h) * one.height; }).map((i) => i.str + (i.hasEOL ? '\n' : ' ')).join('').replace(/ +/g, ' ').trim();
     return { canvas, text, page: s.n };
   }
+  // הקטע שסומן כפי שהוא נראה בדף, ואחריו העמוד השלם: הטקסט שבתוך סריקות משובש, ולכן הבינה קוראת את התמונה
+  async shots(rects) {
+    const pages = new Map(); for (const r of rects) { const f = this.locate(r); if (!f || f.h > 0.12) continue; const o = pages.get(f.n); if (!o) pages.set(f.n, { x: f.x, y: f.y, r: f.x + f.w, b: f.y + f.h }); else Object.assign(o, { x: Math.min(o.x, f.x), y: Math.min(o.y, f.y), r: Math.max(o.r, f.x + f.w), b: Math.max(o.b, f.y + f.h) }); }
+    return this.jpegs([...pages].sort((a, b) => a[0] - b[0]).slice(0, 2).map(([n, o]) => { const x = Math.max(0, o.x - 0.02), y = Math.max(0, o.y - 0.008); return { n, x, y, w: Math.min(1, o.r + 0.02) - x, h: Math.min(1, o.b + 0.008) - y }; }));
+  }
+  shotOf(f) { return this.jpegs([f]); }
+  async jpegs(list) {
+    const jpeg = async (n, f, most, q) => {
+      const page = await this.doc.getPage(n), one = page.getViewport({ scale: 1 }), W = one.width * f.w, H = one.height * f.h, scale = Math.min(300 / 72, Math.sqrt(most / (W * H))), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(W * scale)); c.height = Math.max(1, Math.round(H * scale));
+      await page.render({ canvas: c, viewport: page.getViewport({ scale, offsetX: -f.x * one.width * scale, offsetY: -f.y * one.height * scale }), intent: 'print' }).promise;
+      let u = ''; for (const k of [q, 0.6, 0.35]) { u = c.toDataURL('image/jpeg', k).split(',')[1]; if (u.length < 2.8e6) break; } c.width = c.height = 0; return u;
+    };
+    const out = []; for (const f of list) out.push(await jpeg(f.n, f, 4e6, 0.85));
+    if (list.length) out.push(await jpeg(list[0].n, { x: 0, y: 0, w: 1, h: 1 }, 5e6, 0.75)); return out;
+  }
   close() { this.box.removeEventListener('scroll', this.onScroll); this.sizes.disconnect(); for (const s of this.sheets) this.clear(s); this.task?.destroy(); this.doc = null; }
 }
 export const plain = (t) => t.normalize('NFC').replace(/[\u0591-\u05bd\u05bf-\u05c7"'׳״“”’]/g, '').replace(/[\u05be-]/g, ' ').replace(/\s+/g, ' ').toLowerCase().trim();

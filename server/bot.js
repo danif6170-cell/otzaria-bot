@@ -13,6 +13,10 @@ const window = {}; const box = vm.createContext({ window, DOMParser, setTimeout,
 for (const f of ['settings.js', 'core.js']) vm.runInContext(readFileSync(new URL(f, root), 'utf8'), box, { filename: f });
 export const free = () => !!FREE_KEY, paid = () => !!PAID_KEY;
 const known = new Map();
+// טקסט של סריקה שהזיהוי שלה החליף בו אותיות: מילים שאינן קיימות, כמו "ככא" במקום "הכא"
+const garbled = (t) => { const w = t.replace(/["'׳״”“’]/g, '').split(/[^א-ת]+/).filter(Boolean), bad = w.filter((x) => /^(ו?[דלבמ]?)(ככא|כוי|כויא|כוא|כיא|כוכ|כיכ|כוס|כיס|זכ|שכם|שכוא|שכיא|כרי|כנכ|כגמ|כתוס|כרמבם|ככי|ככל|ליכ|בכו|מכא|כאי)$/.test(x) && !/^(ככל|ובכו|בכו|כיס)$/.test(x)).length; return bad >= 2 && bad / w.length > 0.02; };
+// הקריאה מהדף היא של אותו קטע, ולא של שכנו: משווים בלי האותיות שהזיהוי מחליף
+const alike = (a, b) => { const same = { ה: 'כ', ב: 'כ', ח: 'ת', ם: 'ס', ט: 'ס', ן: 'ו', ז: 'ו', ד: 'ר', ך: 'ר' }, two = (t) => { const s = [...t].filter((c) => /[א-ת]/.test(c)).map((c) => same[c] || c).join(''); return [s.length, new Set([...s].slice(1).map((c, i) => s[i] + c + (s[i + 2] || '')))]; }, [n, x] = two(a), [m, y] = two(b); if (!m || m < n * 0.5 || m > n * 1.8 + 20) return false; let k = 0; for (const c of x) if (y.has(c)) k++; return k / x.size > 0.35; };
 export async function ask(question, history, { guest, pay, more, passage }, onStep, signal) {
   const allow = (b) => !(guest && b.lock), hit = async ({ book, index }) => ({ id: book.id, bookId: book.id, bookUid: `id:${book.id}`, type: 'text', source: 'library', title: book.title, index, text: '', reference: await where(book, index) });
   const tries = [];
@@ -38,10 +42,18 @@ export async function ask(question, history, { guest, pay, more, passage }, onSt
   const key = pay ? PAID_KEY : FREE_KEY; let k = known.get(key);
   if (!k || Date.now() - k.at > 864e5) known.set(key, k = { models: await bot.listModels(key), at: Date.now() });
   if (passage) {
+    const cfg = { key, model: 'auto', models: k.models, fast: !pay }; let said = '', note = '';
+    if (passage.images.length || garbled(passage.text)) {
+      onStep(passage.images.length ? 'קורא את הדף מהסריקה עצמה' : 'מתקן את הטקסט המשובש');
+      const r = await bot.read(cfg, passage, signal).catch((e) => { if (['aborted', 'key'].includes(e.code)) throw e; return null; });
+      if (r && alike(passage.text, r.text)) { said = r.text; if (r.unclear) note = `מילים שלא נקראו היטב בסריקה: ${r.unclear}`; passage = { ...passage, text: r.text, where: [passage.where, r.head].filter(Boolean).join(', '), context: passage.images.length ? `${r.before} ${r.text} ${r.after}`.trim() : r.text, fixed: true }; }
+      else note = 'הטקסט שזוהה בסריקה משובש, ולא הצלחתי לקרוא את הדף עצמו. ההסבר נכתב לפי הטקסט המשובש, וייתכנו בו טעויות. אפשר לנסות שוב.';
+      delete passage.images;
+    }
     const m = await material(passage, { allow }); // קודם מוצאים את הקטע בספר, כדי לדעת על מה הוא נכתב
-    const turn = await bot.explain({ key, model: 'auto', models: k.models, fast: !pay }, m.passage, { material: m.collect, onStep, signal });
+    const turn = await bot.explain(cfg, { ...m.passage, note }, { material: m.collect, onStep, signal });
     for (const p of turn.paragraphs) for (const q of p.quotes) q.text = await original(q.text, turn.sources[q.source - 1]).catch(() => q.text);
-    return { tries, ...turn };
+    return { tries, ...turn, ...(said ? { said } : {}) };
   }
   const wide = async (plan, have, step, sig, reply) => gather({ ...plan, seen: [...(more?.seen || []), ...have.map((s) => `${s.bookId}|${s.index}`)], allow, most: reply ? 45 : 170, scanned: reply ? 12 : 45 }, step, sig);
   const turn = await bot.ask({ key, model: 'auto', models: k.models, style: '', depth: 0, fast: !pay }, question, more ? [] : history, { onStep, signal, reply: !more && history.length > 0, gather: wide, more });

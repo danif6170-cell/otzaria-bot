@@ -22,7 +22,7 @@ async function locate(text, allow) {
 }
 export async function material(p, { allow = () => true }) {
   const { byId } = await library(); let book = p.book ? byId.get(p.book) : null, from = p.from ?? 0, to = Math.max(from, p.to ?? from); if (book && !allow(book)) book = null;
-  if (!book && !p.key) { const h = await locate(p.text, allow); if (h) { book = h.book; from = to = h.index; } }
+  if (!book && (!p.key || p.fixed)) { const h = await locate(p.text, allow); if (h) { book = h.book; from = to = h.index; } }
   to = Math.min(to, from + 25);
   const around = async (b, a, z, before, after, max) => { const t = []; for (let n = Math.max(0, a - before); n <= z + after; n++) { const x = await flat(b.id, n).catch(() => ''); if (n < a && HEAD.test(x)) { t.length = 0; continue; } if (n > z && HEAD.test(x)) break; if (x) t.push([n, x]); } const mid = t.filter(([n]) => n >= a && n <= z); let len = mid.reduce((s, [, x]) => s + x.length, 0), l = t.findIndex(([n]) => n >= a), r = l + mid.length, i = l; for (;;) { const L = t[i - 1], R = t[r]; let go = false; if (L && len + L[1].length < max) { len += L[1].length; i--; go = true; } if (R && len + R[1].length < max) { len += R[1].length; r++; go = true; } if (!go) break; } return t.slice(Math.max(0, i), r).map(([, x]) => x).join(' ').slice(0, max + 1500); };
   const place = book ? await where(book, from) : p.where, context = book ? await around(book, from, to, 3, 4, 3000) : p.context;

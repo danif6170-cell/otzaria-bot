@@ -121,7 +121,7 @@ async function sendAsk(question, approved, paid, again, passage) {
   if (busy) return; busy = true; if (question) X.log('ask', question); const turn = { question: again ? `עוד מקורות: ${question}` : approved?.text || question, note: 'מתחיל…' }, past = S.talk.filter((t) => t.root === question && !t.note), more = again ? { seen: past.flatMap((t) => t.seen || []), did: [...new Set(past.flatMap((t) => t.did || []))].slice(-60), said: past.flatMap((t) => t.paragraphs.map((p) => `${p.title || ''}: ${p.text}`)).join('\n').slice(0, 14000) } : null, history = S.talk.filter((t) => !t.note).slice(-3).map(({ question, paragraphs, sources, near }) => ({ question, paragraphs, sources, near })); S.talk.push(turn); showTalk();
   try {
     const r = await askBot({ question, history, ask: approved?.id, paid, ...(passage ? { passage } : {}), ...(more ? { more, history: [] } : {}) }, (t) => { turn.note = t; if (turn.node) turn.node.textContent = t; });
-    if (r.waiting) { turn.note = 'השאלה נשלחה למנהל. כשהוא יאשר, התשובה תחכה לך ב"בקשות".'; await loadAsks(); } else { delete turn.note; Object.assign(turn, r.turn, { question: turn.question, ...(!S.local && !r.turn.explain && (again || !history.length) ? { root: again ? question : turn.question, more: !!again } : {}) }); if (approved) loadAsks(); }
+    if (r.waiting) { turn.note = 'השאלה נשלחה למנהל. כשהוא יאשר, התשובה תחכה לך ב"בקשות".'; await loadAsks(); } else { delete turn.note; Object.assign(turn, r.turn, { question: r.turn.said ? `הסבר את הקטע: "${r.turn.said}"${passage?.where ? ` (${passage.where})` : ''}` : turn.question, ...(!S.local && !r.turn.explain && (again || !history.length) ? { root: again ? question : turn.question, more: !!again } : {}) }); if (approved) loadAsks(); }
   } catch (e) { turn.note = e.message; turn.bad = true; if (!S.admin && S.paid && !approved && !paid && !passage) turn.retry = question; }
   busy = false; if (S.screen === 'talk') showTalk();
 }
@@ -318,8 +318,8 @@ S.second = second; S.marked = new Set();
 async function explainMarked() {
   const b = S.book, sel = getSelection(), text = String(sel).replace(/\s+/g, ' ').trim(); if (!b || b.lock || !text || !sel.rangeCount || !$('view').contains(sel.anchorNode)) return; if (text.length > 4000) { toast('הקטע ארוך מדי. סמן עד 4,000 אותיות'); return; }
   const r = sel.getRangeAt(0), row = (n) => (n.nodeType === 1 ? n : n.parentElement)?.closest('#text>div[data-line]'), a = row(r.startContainer), z = row(r.endContainer) || a, p = pdf(), page = p ? Number((r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest('.page')?.dataset.page) || p.want : 0;
-  X.hideBar(); const from = a ? Number(a.dataset.line) : page, context = p ? await p.text(page).catch(() => '') : '';
-  sendExplain({ text, book: b.id, from, to: z ? Math.max(from, Number(z.dataset.line)) : from, context: context.slice(0, 5000), where: [b.title, X.place(from)].filter(Boolean).join(', ') });
+  const rects = p ? [...r.getClientRects()] : []; X.hideBar(); const from = a ? Number(a.dataset.line) : page, context = p ? await p.text(page).catch(() => '') : '', images = p && !busy ? await p.shots(rects).catch((e) => { console.error(e); return []; }) : [];
+  sendExplain({ text, book: b.id, from, to: z ? Math.max(from, Number(z.dataset.line)) : from, context: context.slice(0, 5000), images, where: [b.title, X.place(from)].filter(Boolean).join(', ') });
 }
 const askAbout = (t) => { showTalk(); const box = $('home').querySelector('textarea'); if (box) { box.value = `הסבר את הקטע הזה, ואיפה עוד דנים בו: "${t.slice(0, 700)}"`; box.focus(); } };
 menus({ S, $, el, icon, X, open, toast, pdf: () => pdf(), byId, star, starred: () => starred(), closeTab, frame, plain, save, openPrint, startSnip, askAbout, explainMarked, refresh, keep, second, take, download: () => download(), outside: (b) => outside(b), author });
@@ -492,7 +492,7 @@ async function recognize(canvas) {
   }
   return (await (await reader).recognize(canvas)).data.text.replace(/[\u200e\u200f\u202a-\u202e\f]/g, '').replace(/\n{3,}/g, '\n\n').trim();
 }
-function startSnip() { const v = pdf(); if (v) pickArea('סמן בעכבר את הקטע. לביטול: מקש אסקייפ', async (r) => { try { const got = await v.region(r); snipAt = v.locate(r); if (got) showSnip(got); else toast('הסימון אינו על דף'); } catch (x) { console.error(x); toast('לא הצלחתי לצלם את הקטע'); } }); }
+function startSnip() { const v = pdf(); if (v) pickArea('סמן בעכבר את הקטע. לביטול: מקש אסקייפ', async (r) => { try { const got = await v.region(r); snipAt = snipRect = v.locate(r); if (got) showSnip(got); else toast('הסימון אינו על דף'); } catch (x) { console.error(x); toast('לא הצלחתי לצלם את הקטע'); } }); }
 function pickArea(text, done) {
   const box = $('view'); if (box.classList.contains('select')) return;
   toast(text); box.classList.add('select');
@@ -512,7 +512,7 @@ function pickArea(text, done) {
   };
   box.addEventListener('pointerdown', down, true); addEventListener('keydown', key);
 }
-let snip, snipAt = null;
+let snip, snipAt = null, snipRect = null;
 async function showSnip({ canvas, text }) {
   const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/png')); snip = blob;
   $('snipImg').src = URL.createObjectURL(blob); $('snipText').value = text; $('snipStatus').className = ''; $('snipStatus').textContent = text ? '' : 'מזהה את הטקסט…'; $('explainText').hidden = !S.gemini || S.local; $('snip').showModal();
@@ -523,7 +523,7 @@ $('copyImg').onclick = () => navigator.clipboard.write([new ClipboardItem({ 'ima
 $('saveImg').onclick = () => save(snip, 'קטע.png');
 $('copyText').onclick = () => navigator.clipboard.writeText($('snipText').value).then(() => toast('הטקסט הועתק'), () => toast('הדפדפן חסם את ההעתקה'));
 const snipWords = () => { const a = $('snipText'); return (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim().split(/\s+/).slice(0, 5).join(' ')).replace(/\s+/g, ' ').slice(0, 120); };
-$('explainText').onclick = () => { const a = $('snipText'), text = (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim()).replace(/\s+/g, ' ').slice(0, 4000), b = S.book, p = pdf(); if (!text) { toast('אין עדיין טקסט'); return; } $('snip').close(); sendExplain({ text, ...(b ? { book: b.id, from: p?.want, to: p?.want, where: [b.title, X.place(p?.want)].filter(Boolean).join(', ') } : {}) }); };
+$('explainText').onclick = async () => { const a = $('snipText'), text = (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim()).replace(/\s+/g, ' ').slice(0, 4000), b = S.book, p = pdf(); if (!text) { toast('אין עדיין טקסט'); return; } $('snip').close(); const images = p && snipRect && !busy ? await p.shotOf(snipRect).catch(() => []) : []; sendExplain({ text, images, ...(b ? { book: b.id, from: p?.want, to: p?.want, where: [b.title, X.place(p?.want)].filter(Boolean).join(', ') } : {}) }); };
 $('searchText').onclick = () => { const t = snipWords(); if (!t) { toast('אין עדיין טקסט לחיפוש'); return; } $('snip').close(); X.deepFor(t); };
 $('lightSnip').onclick = () => { $('snip').close(); if (snipAt) { X.markRect(snipAt); toast('הקטע הודגש'); } };
 $('printSnip').onclick = async () => {

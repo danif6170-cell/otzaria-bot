@@ -208,8 +208,8 @@ const api = {
       const a = q.ask && state.asks.find((x) => x.id === q.ask && x.guest === u.id && x.kind === 'gemini' && x.status === 'ok'), g = !q.ask && granted(u.id, 'gemini');
       if (q.ask && !a) throw new Refuse(403, 'האישור הזה כבר נוצל או בוטל');
       if (!a && !question) throw new Refuse(400, 'לא נכתבה שאלה');
-      if (!a && !g) return addAsk(u, 'gemini', { question, history, passage }, question);
-      if (a) { question = a.data.question; history = a.data.history || []; passage = a.data.passage || null; a.status = 'done'; undo = () => { a.status = 'ok'; }; } else { g.uses--; undo = () => { g.uses++; }; }
+      if (!a && !g) return addAsk(u, 'gemini', { question, history, passage: passage && { ...passage, images: [] } }, question);
+      if (a) { question = a.data.question; history = a.data.history || []; passage = a.data.passage ? { images: [], ...a.data.passage } : null; a.status = 'done'; undo = () => { a.status = 'ok'; }; } else { g.uses--; undo = () => { g.uses++; }; }
       pay = true; save();
     } else if (!question) throw new Refuse(400, 'לא נכתבה שאלה');
     else if (LOCAL) { if (!local.ready()) throw new Refuse(503, 'המודל לא הורד להארד דיסק'); }
@@ -244,7 +244,7 @@ const api = {
 for (const k of ['search', 'scans']) api[`POST ${k}`] = (u, q, x) => api[`GET ${k}`](u, new URLSearchParams(Object.entries(q).map(([a, b]) => [a, String(b)])), x); // רשימת צורות ארוכה אינה נכנסת בכתובת
 const some = (q) => { const l = String(q.get('books') || '').split(',').map(Number).filter(Boolean).slice(0, 80); return l.length ? new Set(l) : null; }; // חיפוש רק בספרים מסוימים
 const admin = (u) => { if (u.r !== 'admin') throw new Refuse(403, 'הפעולה למנהל בלבד'); };
-const part = (p) => { const text = clean(p.text, 4000), num = (v) => (Number.isInteger(v) && v >= 0 ? v : null); if (text.length < 2) throw new Refuse(400, 'לא סומן קטע'); return { text, book: /^t-\d{1,9}$/.test(p.book) ? Number(p.book.slice(2)) : null, key: /^[a-z]{1,6}-[\w-]{1,60}$/.test(p.book) ? p.book : '', from: num(p.from), to: num(p.to), context: clean(p.context, 5000), where: clean(p.where, 200) }; };
+const part = (p) => { const text = clean(p.text, 4000), num = (v) => (Number.isInteger(v) && v >= 0 ? v : null); if (text.length < 2) throw new Refuse(400, 'לא סומן קטע'); return { text, book: /^t-\d{1,9}$/.test(p.book) ? Number(p.book.slice(2)) : null, key: /^[a-z]{1,6}-[\w-]{1,60}$/.test(p.book) ? p.book : '', from: num(p.from), to: num(p.to), context: clean(p.context, 5000), where: clean(p.where, 200), images: (Array.isArray(p.images) ? p.images : []).slice(0, 3).filter((x) => typeof x === 'string' && x.length < 3e6 && /^\/9j\/[\w+/]+=*$/.test(x)) }; };
 const thread = (h) => { const l = Array.isArray(h) ? h.slice(-4) : []; if (JSON.stringify(l).length > 250000) return []; return l.filter((t) => t && typeof t.question === 'string' && Array.isArray(t.paragraphs) && Array.isArray(t.sources)).map((t) => ({ question: t.question, paragraphs: t.paragraphs.map((p) => ({ text: String(p.text || ''), sources: p.sources || [], quotes: p.quotes || [] })), sources: t.sources, near: t.near || [] })); };
 async function addAsk(u, kind, data, text) {
   if (state.asks.filter((a) => a.guest === u.id && a.status === 'wait').length >= 3) throw new Refuse(429, 'יש לך כבר שלוש בקשות שמחכות לאישור');
@@ -303,7 +303,7 @@ http.createServer(async (req, res) => {
     }
     const f = Object.hasOwn(api, `${req.method} ${name}`) && api[`${req.method} ${name}`]; if (!f) throw new Refuse(404, 'לא נמצא');
     if (u?.r === 'guest' && !limit(`api:${u.id}`, 600, 36e5)) throw new Refuse(429, 'יותר מדי פעולות. נסה שוב בעוד שעה');
-    const answer = await f(u, post ? JSON.parse((await body(req, 6e5)).toString() || '{}') : url.searchParams, { req, res });
+    const answer = await f(u, post ? JSON.parse((await body(req, name === 'ask' ? 9e6 : 6e5)).toString() || '{}') : url.searchParams, { req, res });
     if (answer) await send(res, req, Buffer.from(JSON.stringify(answer)), 'application/json; charset=utf-8');
   } catch (e) {
     if (!e.status) console.error(req.method, req.url.split('?')[0], e); if (res.headersSent) { res.end(); return; }
