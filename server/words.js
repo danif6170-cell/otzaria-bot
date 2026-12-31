@@ -109,3 +109,5 @@ export async function repair(text, sure = 4.5) {
   const share = all ? bad / all : 0; if (sure > 2 && share > 0.12) { const again = await repair(out, 2), t = [[/כ ק[׳']/g, 'הק׳'], [/כי כ/g, 'היה'], [/([א-ת]?)יטלק/g, '$1יכולין'], [/([ו]?)כא/g, '$1הא'], [/([ו]?)כי׳/g, '$1הי׳'], [/([א-ת]{0,2})כפה שאסר/g, '$1הפה שאסר']].reduce((x, [a, b]) => x.replace(new RegExp(`(?<![א-ת״׳'])${a.source}(?![א-ת״׳'])`, 'g'), b), again.text); return { text: t, share, bad }; } // דף משובש מאוד: מספיק גם יתרון קטן יותר
   return { text: out, share, bad };
 }
+// בכמה שורות יש כל מילה, כדי לבחור את הצירופים המיוחדים
+export async function counts(words) { const d = await dictionary(); return words.map((w) => lookup(d, w)); }

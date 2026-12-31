@@ -1,7 +1,7 @@
 // הלוגיקה של הבוט: תכנון חיפוש, איסוף מקורות, תשובה ובדיקת ציטוטים. ללא גישה למסך.
 (function (root) {
   'use strict';
-  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, EACH_RULES, MERGE_RULES, MORE_RULES, READ_RULES, EXPLAIN_PLAN, EXPLAIN_RULES, FOLLOW_RULES, EXPLAIN_CHECK } = root.BotSettings;
+  const { SEARCH_RULES, PLAN_RULES, ANSWER_RULES, QUOTES_RULES, LENGTHS, WIDE_PLAN, WIDE_RULES, EACH_RULES, MERGE_RULES, MORE_RULES, READ_RULES, EXPLAIN_PLAN, EXPLAIN_RULES, FOLLOW_RULES, SIFT_RULES, EXPLAIN_CHECK } = root.BotSettings;
   const PLAN_PROMPT = PLAN_RULES + '\n\n' + SEARCH_RULES;
   const ANSWER_PROMPT = ANSWER_RULES + '\n\nכללי החיפוש הנוסף, אם נדרש:\n' + SEARCH_RULES;
   const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -145,6 +145,7 @@
   const PIECE = { type: 'OBJECT', properties: { text: { type: 'STRING' }, sources: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['text', 'sources'] };
   const READ_SCHEMA = { type: 'OBJECT', properties: { head: { type: 'STRING' }, before: { type: 'STRING' }, text: { type: 'STRING' }, after: { type: 'STRING' }, unclear: { type: 'STRING' } }, required: ['head', 'before', 'text', 'after', 'unclear'], propertyOrdering: ['head', 'before', 'text', 'after', 'unclear'] };
   const FOLLOW_SCHEMA = { type: 'OBJECT', properties: { search: { type: 'BOOLEAN' }, paragraphs: { type: 'ARRAY', items: PIECE } }, required: ['search', 'paragraphs'], propertyOrdering: ['search', 'paragraphs'] };
+  const SIFT_SCHEMA = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { n: { type: 'INTEGER' }, kind: { type: 'STRING', enum: ['on', 'cites', 'no'] }, say: { type: 'STRING' } }, required: ['n', 'kind'], propertyOrdering: ['n', 'kind', 'say'] } } }, required: ['items'] };
   const EXPLAIN_SCHEMA = { type: 'OBJECT', properties: {
     who: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, is: { type: 'STRING' } }, required: ['name', 'is'] } },
     gist: { type: 'STRING' }, background: { type: 'ARRAY', items: PIECE },
@@ -662,6 +663,14 @@
       return { head: one(r.head), before: one(r.before), text: one(r.text), after: one(r.after), unclear: one(r.unclear) };
     }
 
+    // אילו מהספרים שנמצאו באמת עוסקים בקטע
+    async function sift(cfg, { text, where, items }, signal) {
+      const marks = (t) => String(t || '').replace(/([א-ת])"(?=[א-ת])/g, '$1״');
+      const r = await generate(cfg, SIFT_RULES, [{ role: 'user', parts: [{ text: marks('הקטע' + (where ? ' (' + where + ')' : '') + ':\n' + text + '\n\nהמקומות:\n' + items.map((x, i) => '[' + (i + 1) + '] ' + x.at + '\n' + x.text).join('\n\n')) }] }], SIFT_SCHEMA, signal, 'part');
+      const out = items.map(() => null); for (const x of r.items || []) if (items[x.n - 1] && ['on', 'cites', 'no'].includes(x.kind)) out[x.n - 1] = { kind: x.kind, say: x.kind === 'no' ? '' : tidy(x.say || '').slice(0, 220) };
+      return out;
+    }
+
     // הסבר של קטע אחד. material מביא את הקטע בהקשרו, ואת מה שהמחבר עומד עליו
     async function explain(cfg, passage, { material, onStep = () => {}, signal }) {
       const marks = (t) => String(t || '').replace(/([א-ת])"(?=[א-ת])/g, '$1״'), say = (t) => tidy(t).replace(/שיהכל/g, 'שיוכל').replace(/(^|[^א-ת])([ובלמשכ]?)יהוה(?![א-ת])/g, '$1$2ה׳');
@@ -702,7 +711,7 @@ add('הקטע לפי הסדר', parts.map((t, i) => { const x = told.get(i + 1);
       if (!(await rpc('reader.openBook', args))) throw new BotError('הספר לא נמצא בספרייה.', 'book');
     }
 
-    return { ask, explain, follow, read, listModels, open };
+    return { ask, explain, follow, read, sift, listModels, open };
   }
 
   root.OtzariaBot = { createBot, normalize, cleanQuery, quoteAppears, cleanText, BotError, DEFAULT_MODEL, AUTO, freeOrder, DEPTHS, DEFAULT_DEPTH };

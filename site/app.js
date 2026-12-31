@@ -531,6 +531,7 @@ $('saveImg').onclick = () => save(snip, 'קטע.png');
 $('copyText').onclick = () => navigator.clipboard.writeText($('snipText').value).then(() => toast('הטקסט הועתק'), () => toast('הדפדפן חסם את ההעתקה'));
 const snipWords = () => { const a = $('snipText'); return (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim().split(/\s+/).slice(0, 5).join(' ')).replace(/\s+/g, ' ').slice(0, 120); };
 $('explainText').onclick = async () => { const a = $('snipText'), text = (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim()).replace(/\s+/g, ' ').slice(0, 4000), b = S.book, p = pdf(); if (!text) { toast('אין עדיין טקסט'); return; } $('snip').close(); const images = p && snipRect && !busy ? await p.shotOf(snipRect).catch(() => []) : []; sendExplain({ text, images, ...(b ? { book: b.id, by: author(b.author), from: p?.want, to: p?.want, where: [b.title, X.place(p?.want)].filter(Boolean).join(', ') } : {}) }); };
+$('aboutText').onclick = () => { const a = $('snipText'), text = (a.value.slice(a.selectionStart, a.selectionEnd).trim() || a.value.trim()).replace(/\s+/g, ' '); if (!text) { toast('אין עדיין טקסט'); return; } $('snip').close(); X.startAbout({ text, where: S.book?.title || '' }); };
 $('searchText').onclick = () => { const t = snipWords(); if (!t) { toast('אין עדיין טקסט לחיפוש'); return; } $('snip').close(); X.deepFor(t); };
 $('lightSnip').onclick = () => { $('snip').close(); if (snipAt) { X.markRect(snipAt); toast('הקטע הודגש'); } };
 $('printSnip').onclick = async () => {

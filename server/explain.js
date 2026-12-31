@@ -10,7 +10,7 @@ async function links(book, n) {
   const o = to(d.o), i = to(d.i); return { base: i.filter((x) => x.close), on: o.filter((x) => x.close), cites: [...o, ...i.filter((x) => x.book.basic >= 7)].filter((x) => !x.close) };
 }
 // טקסט שהודבק: מוצאים מאיזה ספר הוא
-async function locate(text, allow) {
+export async function locate(text, allow) {
   const words = cut(text).map((w) => w[0]).filter((w) => w.length > 3), threes = (l) => l.slice(2).map((_, i) => l.slice(i, i + 3).join(' ')), has = new Set(threes(cut(text).map((w) => w[0]))); if (words.length < 5) return null;
   for (const at of [0.15, 0.5, 0.8]) {
     const i = Math.floor(words.length * at), some = [...new Set(words.slice(i, i + 9))].sort((a, b) => b.length - a.length).slice(0, 4); if (some.length < 3) continue;

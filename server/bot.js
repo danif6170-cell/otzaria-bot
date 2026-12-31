@@ -31,6 +31,13 @@ export async function readShot({ text, where, images }) {
   const r = await proof(reader, { key: FREE_KEY, model: 'auto', models: k.models, fast: true }, { text, where, images }, { aborted: false });
   return r && { text: r.text, unclear: r.unclear, partly: !!r.partly };
 }
+// אילו מהספרים שנמצאו עוסקים בקטע. עשרים מקומות בכל קריאה
+let sifter = null;
+export async function sift(p, pay) {
+  sifter ||= window.OtzariaBot.createBot((method, p) => (async function* () { const r = await fetch(GEMINI ? p.url.replace('https://generativelanguage.googleapis.com', GEMINI) : p.url, { method: p.method, headers: p.headers, body: p.body, signal: AbortSignal.timeout(p.timeoutMs || 60000) }), body = await r.text(); yield { type: 'response', status: r.status }; yield { type: 'data', body }; })());
+  const key = pay ? PAID_KEY : FREE_KEY; let k = known.get(key); if (!k || Date.now() - k.at > 864e5) known.set(key, k = { models: await sifter.listModels(key), at: Date.now() });
+  return sifter.sift({ key, model: 'auto', models: k.models, fast: !pay }, p, { aborted: false });
+}
 export async function ask(question, history, { guest, pay, more, passage }, onStep, signal) {
   const allow = (b) => !(guest && b.lock), hit = async ({ book, index }) => ({ id: book.id, bookId: book.id, bookUid: `id:${book.id}`, type: 'text', source: 'library', title: book.title, index, text: '', reference: await where(book, index) });
   const tries = [];

@@ -13,6 +13,7 @@ import * as scans from './scans.js';
 import * as bot from './bot.js';
 import * as hebrew from './hebrew.js';
 import { around } from './around.js';
+import { linked, quotes, readings } from './about.js';
 import * as local from './local.js';
 import * as update from './update.js';
 
@@ -169,6 +170,24 @@ const api = {
     const { byId } = await library(), b = byId.get(Number(q.get('book'))), n = Math.max(0, Number(q.get('line')) || 0); if (!b || (u.r !== 'admin' && b.lock)) throw new Refuse(404, 'הספר לא נמצא');
     const names = (k) => String(q.get(k) || '').slice(0, 1500).split('|').filter(Boolean).slice(0, 60); return around(b, n, { add: names('add'), off: names('off'), all: q.get('all') === '1', admin: u.r === 'admin' });
   },
+  // "מפרשי אוצריא": המקושרים לקטע, ואחריהם בכל קריאה הספרים שמביאים צירוף אחד ממנו
+  async 'POST about'(u, q) {
+    if (u.r === 'guest' && !limit(`ab:${u.id}`, 120, 36e5)) throw new Refuse(429, 'יותר מדי חיפושים. נסה שוב בעוד שעה'); const p = part(q), r = await linked(p, { admin: u.r === 'admin' }); return { ...r, said: await sifted(r.key) };
+  },
+  async 'POST quotes'(u, q) {
+    if (u.r === 'guest' && !limit(`qt:${u.id}`, 700, 36e5)) throw new Refuse(429, 'יותר מדי חיפושים. נסה שוב בעוד שעה'); const m = /^t-(\d{1,9})$/.exec(q.home?.id || ''), n = Math.max(0, Number(q.home?.line) || 0);
+    return quotes(clean(q.phrase, 120), { admin: u.r === 'admin', scan: q.scan === true, home: m ? { book: Number(m[1]), from: n, to: n } : null });
+  },
+  // הבינה קובעת מי מהם באמת עוסק בקטע, והתשובה נשמרת. מנהל בתשלום, אורח בחינם
+  async 'POST sift'(u, q) {
+    const pay = u.r === 'admin' && bot.paid(), key = String(q.key || ''), text = clean(q.text, 3000), items = (Array.isArray(q.items) ? q.items : []).filter((x) => /^(t|hb)-\d{1,9}$/.test(x?.id) && Number.isInteger(x.line) && x.line >= 0).slice(0, 20); if (!/^[\dx][\w-]{1,60}$/.test(key) || text.length < 4 || !items.length) throw new Refuse(400, 'בקשה לא תקינה');
+    if (LOCAL || !pay && !bot.free()) throw new Refuse(503, 'הבינה אינה מחוברת'); const old = await sifted(key), name = (x) => `${x.id}/${x.line}`, out = {}; for (const x of items) if (old[name(x)]) out[name(x)] = old[name(x)];
+    const fresh = items.filter((x) => !out[name(x)]); if (!fresh.length) return { said: out };
+    if (u.r === 'guest' && !limit(`sf:${u.id}`, 15, DAY)) throw new Refuse(429, 'הגעת למכסת הסינון להיום');
+    const read = await readings(fresh, text, { admin: u.r === 'admin' }), have = fresh.map((x, i) => [x, read[i]]).filter(([, r]) => r.text.length > 10); if (!have.length) return { said: out };
+    let r; try { r = await bot.sift({ text, where: clean(q.where, 200), items: have.map(([, r]) => r) }, pay); } catch (e) { if (!e.code) console.error('sift', e); throw new Refuse(503, e.code ? e.message : 'הסינון נכשל. נסה שוב'); }
+    have.forEach(([x], i) => { if (r[i]) out[name(x)] = [r[i].kind, r[i].say]; }); if (pay) { Object.assign(old, out); keepSift(key, old); } return { said: out };
+  },
   // "שו"ע או"ח סימן א" ← המקום בספרייה
   async 'GET resolve'(u, q) { const r = (await resolve(clean(q.get('q'), 120))).filter(({ book }) => u.r === 'admin' || !book.lock); return { hits: await Promise.all(r.slice(0, 3).map(async ({ book, index }) => ({ id: `t-${book.id}`, line: index, at: await where(book, index) }))) }; },
   async 'GET gematria'(u, q) {
@@ -257,6 +276,9 @@ const api = {
 for (const k of ['search', 'scans']) api[`POST ${k}`] = (u, q, x) => api[`GET ${k}`](u, new URLSearchParams(Object.entries(q).map(([a, b]) => [a, String(b)])), x); // רשימת צורות ארוכה אינה נכנסת בכתובת
 const some = (q) => { const l = String(q.get('books') || '').split(',').map(Number).filter(Boolean).slice(0, 80); return l.length ? new Set(l) : null; }; // חיפוש רק בספרים מסוימים
 const admin = (u) => { if (u.r !== 'admin') throw new Refuse(403, 'הפעולה למנהל בלבד'); };
+// מה שהבינה כבר קבעה על כל קטע, כדי שלא ייקרא וישולם פעמיים
+const sifts = new Map(), sifted = async (key) => { if (sifts.has(key)) return sifts.get(key); let d = {}; try { d = JSON.parse(await file('site', `sift/${key}.json`)); } catch (e) { if (e.status !== 404) console.error('sift', e.message); if (e.status !== 404) return {}; } sifts.set(key, d); if (sifts.size > 60) sifts.delete(sifts.keys().next().value); return d; };
+const later = new Map(), keepSift = (key, d) => { clearTimeout(later.get(key)); later.set(key, setTimeout(() => { later.delete(key); put('site', `sift/${key}.json`, JSON.stringify(d), 'סינון מפרשים').catch((e) => console.error('sift', e.message)); }, 6000)); };
 const part = (p) => { const text = clean(p.text, 4000), num = (v) => (Number.isInteger(v) && v >= 0 ? v : null); if (text.length < 2) throw new Refuse(400, 'לא סומן קטע'); return { text, book: /^t-\d{1,9}$/.test(p.book) ? Number(p.book.slice(2)) : null, key: /^[a-z]{1,6}-[\w-]{1,60}$/.test(p.book) ? p.book : '', from: num(p.from), to: num(p.to), context: clean(p.context, 5000), where: clean(p.where, 200), by: clean(p.by, 120), images: (Array.isArray(p.images) ? p.images : []).slice(0, 3).filter((x) => typeof x === 'string' && x.length < 3e6 && /^\/9j\/[\w+/]+=*$/.test(x)) }; };
 const thread = (h) => { const l = Array.isArray(h) ? h.slice(-5) : []; if (JSON.stringify(l).length > 250000) return []; return l.filter((t) => t && typeof t.question === 'string' && Array.isArray(t.paragraphs) && Array.isArray(t.sources)).map((t) => ({ question: t.question, paragraphs: t.paragraphs.map((p) => ({ text: String(p.text || ''), title: clean(p.title, 80), words: Array.isArray(p.words) ? p.words.slice(0, 40).map((w) => [clean(w?.[0], 80), clean(w?.[1], 300)]) : [], sources: Array.isArray(p.sources) ? p.sources : [], quotes: p.quotes || [] })), sources: t.sources, near: t.near || [], ...(t.explain ? { explain: true, passage: clean(t.passage, 4000), by: clean(t.by, 120), also: Array.isArray(t.also) ? t.also.slice(0, 20) : [] } : {}) })); };
 async function addAsk(u, kind, data, text) {

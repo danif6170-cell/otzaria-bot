@@ -131,7 +131,7 @@ export function setup({ S, $, el, icon, keep, toast, open, pdf, byId, under, scr
   // לחיצה על שורה פותחת בצד רק את מה שנאמר עליה. מי שנבחר נשאר פתוח גם בקטע הבא
   let aroundRun = 0, clickWait; const lastLine = new Map(), chosen = () => ({ add: [], off: [], ...keep.get('around', {}) });
   const light = () => { for (const d of $('text')?.children || []) d.classList.toggle('chosen', !!side?.lines && Number(d.dataset.line) === side.n); };
-  const forget = () => { aroundRun++; if (side?.lines) lastLine.delete(side.of.id); side = null; light(); };
+  const forget = () => { if (side?.about && about) about.run = null; aroundRun++; if (side?.lines) lastLine.delete(side.of.id); side = null; light(); };
   const isBase = () => !/ על /.test(S.book.title) && commentaries().length > 0;
   function chooseName(x) { const c = chosen(), was = x.open; c.add = c.add.filter((n) => n !== x.name); c.off = c.off.filter((n) => n !== x.name); if (was && x.main) c.off.push(x.name); if (!was && !x.main) c.add.push(x.name); keep.set('around', c); onLine(side.n, was ? null : x.name); }
   async function askAround(book, n, all) { const c = chosen(); return call('around', { query: { book, line: n, ...(all ? { all: 1 } : { add: c.add.join('|'), off: c.off.join('|') }) } }); }
@@ -168,7 +168,7 @@ export function setup({ S, $, el, icon, keep, toast, open, pdf, byId, under, scr
   function drawAround(r, bring) {
     const body = $('sideBody'), top = body.scrollTop, n = side.n, row = $('text')?.querySelector(`:scope>div[data-line="${n}"]`), wide = side.wide ||= new Set(keep.get('aroundWide', []));
     const step = (d) => { const a = S.view.info.starts; let x = n + d; const plainRow = (i) => { const e = $('text')?.querySelector(`:scope>div[data-line="${i}"]`); return e && /^H\d$/.test(e.firstElementChild?.tagName || ''); }; while (plainRow(x)) x += d; if (x < 0 || x >= a.at(-1)) return; if (!$('text')?.querySelector(`:scope>div[data-line="${x}"]`)) S.view.show(x).then(() => onLine(x)); else onLine(x); };
-    const head = el('div', { className: 'pair top1' }, btn('הקטע הקודם', () => step(-1)), btn('הקטע הבא', () => step(1)), ...(canExplain(S.book.lock) && row ? [btn('הסבר את הקטע', () => explainRow(S.book.id, n, row.textContent))] : []));
+    const head = el('div', { className: 'pair top1' }, btn('הקטע הקודם', () => step(-1)), btn('הקטע הבא', () => step(1)), ...(row && !S.book.lock ? [btn('מפרשי אוצריא', () => startAbout({ text: row.textContent.replace(/\s+/g, ' ').trim().slice(0, 3000), book: S.book.id, from: n, to: n, where: S.book.title }))] : []), ...(canExplain(S.book.lock) && row ? [btn('הסבר את הקטע', () => explainRow(S.book.id, n, row.textContent))] : []));
     const chip = (x) => { const b = btn(x.name, () => chooseName(x)); b.setAttribute('aria-pressed', x.open); return b; }, first = r.groups.flatMap((g) => g.list.filter((x) => x.open || x.main)), rest = r.groups.map((g) => ({ name: g.name, list: g.list.filter((x) => !x.open && !x.main) })).filter((g) => g.list.length);
     const more = el('details', { open: keep.get('aroundMore', !matchMedia('(max-width:1000px)').matches) }, el('summary', { textContent: `הוסף מפרשים (${rest.reduce((t, g) => t + g.list.length, 0)})` }), ...rest.map((g) => {
       const few = 6, all = wide.has(g.name) || g.list.length <= few + 1, flip = () => { if (!wide.delete(g.name)) wide.add(g.name); keep.set('aroundWide', [...wide]); drawAround(r); };
@@ -182,6 +182,68 @@ export function setup({ S, $, el, icon, keep, toast, open, pdf, byId, under, scr
     const d = e.target.closest?.('#text>div[data-line]'); if (!d || tab === 'links' && !$('reader').classList.contains('nonav') || get().click === 'off' || String(getSelection()) || e.target.closest('.ref,.light,.flag,a,button') || /^H\d$/.test(d.firstElementChild?.tagName || '')) return;
     const n = Number(d.dataset.line); clearTimeout(clickWait); clickWait = setTimeout(() => { if (!String(getSelection()) && d.isConnected) onLine(n); }, 230); // רגע לחיצה כפולה, שמסמנת מילה
   });
+
+  // ---------- מפרשי אוצריא: כל מי שמדבר על קטע מסומן ----------
+  const ERAS = ['ראשונים', 'אחרונים', 'שו"ת והלכה', 'זמננו', 'מקבילות', 'עוד', 'היברובוקס']; let about = null;
+  const nameOf = (c) => c.name || byId(c.id)?.title || `ספר ${c.id.split('-')[1]}`, whoIs = (c) => { const b = byId(c.id); return c.author || (b ? (b.kind === 'hb' ? author(b.author) : b.author) : '') || ''; };
+  async function startAbout(p) {
+    hideBar(); if (!p.text || p.text.length < 4) { toast('סמן קודם קטע'); return; } if (p.text.length > 3000) { toast('הקטע ארוך מדי. סמן עד 3,000 אותיות'); return; }
+    forget(); const run = {}; about = { ...p, run, cards: new Map(), said: {}, step: 'מחפש את המפרשים שעל הקטע', era: '', q: '', shown: 40 }; showAbout(); const live = () => about?.run === run;
+    try {
+      const r = await call('about', { body: { text: p.text, book: p.book, from: p.from, to: p.to } }); if (!live()) return; Object.assign(about, { key: r.key, place: r.place, said: r.said || {}, words: r.phrases, clean: r.text }); for (const c of r.cards) about.cards.set(c.id, { ...c, hits: 0 }); drawAbout();
+      const jobs = r.phrases.flatMap((f) => [[f, false], [f, true]]); let bad = 0;
+      for (const [i, [f, scan]] of jobs.entries()) {
+        about.step = `${scan ? 'מחפש בהיברובוקס' : 'מחפש בספרי אוצריא'}: ${f}`; about.part = i / jobs.length; drawAbout();
+        try {
+          const x = await call('quotes', { body: { phrase: f, scan, home: r.place } }); if (!live()) return; if (x.full) about.full = true;
+          for (const c of x.cards) { const old = about.cards.get(c.id); if (!old) about.cards.set(c.id, { ...c, hits: 1 }); else { old.hits++; old.named ||= c.named; if (old.kind === 'cites' || old.kind === 'same') for (const w of c.rows) if (old.rows.length < 6 && !old.rows.some((y) => y.line === w.line)) old.rows.push(w); } }
+        } catch (e) { if (!live()) return; console.error(e); if (e.status === 429) { about.error = e.message; break; } bad++; }
+      }
+      about.step = ''; if (bad) about.error = 'חלק מהחיפוש לא הסתיים, ולכן ייתכן שחסרים ספרים'; drawAbout();
+    } catch (e) { if (live()) { about.step = ''; about.error = e.message; drawAbout(); } }
+  }
+  function showAbout() {
+    side = { about: true }; light(); $('side').hidden = false; $('sideOpen').hidden = true; $('sideTitle').textContent = 'מפרשי אוצריא'; $('sideBody').className = 'around about'; $('sideBody').oncopy = null; $('sideBody').scrollTop = 0; if (tab === 'comments') nav();
+    if ($('stage').clientWidth < 1100) $('reader').classList.add('nonav'); drawAbout();
+  }
+  const verdict = (c) => { const l = c.rows.map((r) => about.said[`${c.id}/${r.line}`]).filter(Boolean); return l.find((x) => x[0] === 'on') || l.find((x) => x[0] === 'cites') || l[0]; };
+  function sorted() { // הבינה קובעת אם כבר קראה. בלי זה: מפרש המסכת קודם, ואחריו מי שהביא יותר מהקטע
+    const stars = new Set(keep.get('aboutStars', [])), az = keep.get('aboutSort', '') === 'az', out = [];
+    for (const c of about.cards.values()) { const v = verdict(c); out.push({ c, v, star: stars.has(nameOf(c)), group: c.kind === 'on' ? 0 : v?.[0] === 'on' ? 0 : c.kind === 'rest' ? 2 : v?.[0] === 'no' ? 9 : c.kind === 'same' ? 0 : 1 }); }
+    const weight = (x) => (x.c.named ? 3 : 0) + x.c.hits * 2; return out.sort((a, b) => a.group - b.group || b.star - a.star || (az ? nameOf(a.c).localeCompare(nameOf(b.c), 'he') : a.group === 1 ? weight(b) - weight(a) || ERAS.indexOf(a.c.era) - ERAS.indexOf(b.c.era) || (a.c.order ?? 1e6) - (b.c.order ?? 1e6) : ERAS.indexOf(a.c.era) - ERAS.indexOf(b.c.era) || (a.c.order ?? 1e6) - (b.c.order ?? 1e6)));
+  }
+  async function siftAll() {
+    const a = about, todo = sorted().filter((x) => !x.v && x.c.kind !== 'on' && x.c.kind !== 'rest' && (!a.era || x.c.era === a.era)).slice(0, 80).map((x) => ({ id: x.c.id, line: x.c.rows[0].line })); if (!todo.length || a.sifting) return; a.sifting = `0 מתוך ${todo.length}`; a.error = ''; drawAbout();
+    try { for (let i = 0; i < todo.length; i += 20) { const r = await call('sift', { body: { key: a.key, text: a.clean || a.text, where: a.place?.at || a.where || '', items: todo.slice(i, i + 20) } }); if (about !== a) return; Object.assign(a.said, r.said); a.sifting = `${Math.min(todo.length, i + 20)} מתוך ${todo.length}`; drawAbout(); } } catch (e) { a.error = e.message; }
+    a.sifting = ''; if (about === a) drawAbout();
+  }
+  function aboutCard({ c, v, star }) {
+    const b = byId(c.id), small_ = keep.get('aboutSmall', false), openIt = a_open.has(c.id) || !small_, find_ = about.words.flatMap((f) => f.split(' ')), go = (n) => { if (b) open(b, n, null, find_); else toast('הספר אינו ברשימה'); }, box = el('section', { className: `card1${c.lock ? ' locked' : ''}` });
+    const st = small(star ? 'star-on' : 'star', star ? 'הסר מהראשונים ברשימה' : 'הצג תמיד ראשון', () => { const l = keep.get('aboutStars', []), n = nameOf(c); keep.set('aboutStars', star ? l.filter((x) => x !== n) : [...l, n].slice(-200)); drawAbout(); }); if (star) st.classList.add('starred');
+    const name = btn(nameOf(c), () => go(c.rows[0].line), 'name1'); name.title = `פתח את ${c.title || nameOf(c)} במקום הזה`; const fold = small(openIt ? 'up' : 'downs', openIt ? 'צמצם' : 'הצג את הדברים', () => { if (openIt && small_) a_open.delete(c.id); else if (small_) a_open.add(c.id); else { a_shut.has(c.id) ? a_shut.delete(c.id) : a_shut.add(c.id); } drawAbout(); }), view = openIt && !a_shut.has(c.id);
+    box.append(el('header', {}, el('div', { className: 'who1' }, name, el('small', { textContent: whoIs(c) })), st, fold)); if (v?.[1]) box.append(el('p', { className: 'say2', textContent: v[1] })); if (!view) return box;
+    const rows = c.kind === 'on' && c.rows.some((r) => r.near) ? c.rows.filter((r) => r.near) : c.rows;
+    rows.slice(0, a_all.has(c.id) ? 99 : 2).forEach((r) => { const t = el('div', { className: 'say clamp', textContent: r.text, title: 'לחיצה פותחת את הספר במקום הזה' }); paintWords(t, about.words.length ? find_.filter((w) => w.length > 2) : []); t.onclick = () => { if (!String(getSelection())) go(r.line); }; box.append(t); });
+    if (rows.length > 2 && !a_all.has(c.id)) box.append(btn(`עוד ${rows.length + c.more - 2} מקומות בספר`, () => { a_all.add(c.id); drawAbout(); }, 'mini')); return box;
+  }
+  const a_open = new Set(), a_shut = new Set(), a_all = new Set();
+  function drawAbout() {
+    if (!side?.about || !about) return; const a = about, body = $('sideBody'), top = body.scrollTop, focus = document.activeElement?.id === 'aboutFind', all = sorted(), q = plain(a.q), seen = all.filter((x) => a.hidden || x.group !== 9), count = (e) => seen.filter((x) => x.c.era === e).length;
+    const list = seen.filter((x) => (!a.era || x.c.era === a.era) && (!q || plain(`${nameOf(x.c)} ${whoIs(x.c)}`).includes(q))), small_ = keep.get('aboutSmall', false), az = keep.get('aboutSort', '') === 'az';
+    const quote = el('p', { className: 'said1', textContent: a.text.length > 130 ? `${a.text.slice(0, 130)}…` : a.text }), eras = el('div', { className: 'pair eras' }, ...[['', 'הכול', seen.length], ...ERAS.map((e) => [e, e, count(e)])].filter(([, , n], i) => !i || n).map(([k, t, n]) => { const b = btn(`${t} `, () => { a.era = k; a.shown = 40; drawAbout(); body.scrollTop = 0; }); b.append(el('b', { textContent: n })); b.setAttribute('aria-pressed', a.era === k); return b; }));
+    const box = el('input', { id: 'aboutFind', type: 'search', placeholder: 'חפש ספר או מחבר', value: a.q, autocomplete: 'off', oninput: () => { a.q = box.value; a.shown = 40; drawAbout(); } }), sort = btn(az ? 'לפי א-ב' : 'לפי סדר', () => { keep.set('aboutSort', az ? '' : 'az'); drawAbout(); }, 'mini'), fold = btn(small_ ? 'הצג את הדברים' : 'שמות בלבד', () => { keep.set('aboutSmall', !small_); a_open.clear(); a_shut.clear(); drawAbout(); }, 'mini'); sort.title = 'החלף את המיון';
+    const wait = all.filter((x) => !x.v && x.c.kind !== 'on' && x.c.kind !== 'rest' && (!a.era || x.c.era === a.era)).length, no = all.filter((x) => x.group === 9).length, ai = S.gemini && !S.local && !a.step && wait > 0 ? btn(a.sifting ? `הבינה קוראת: ${a.sifting}` : `סנן עם הבינה (${Math.min(80, wait)})`, siftAll, 'tonal') : null; if (ai) { ai.disabled = !!a.sifting; ai.title = 'הבינה קוראת כל מקום, ומעלה למעלה את מי שבאמת עוסק בקטע'; }
+    const parts = [quote, eras, el('div', { className: 'pair bar1' }, box, sort, fold), ...(a.step ? [el('p', { className: 'soft', textContent: a.step }), el('progress', { max: 1, value: a.part || 0 })] : []), ...(a.error ? [el('p', { className: 'err', textContent: a.error })] : []), ...(ai || no ? [el('div', { className: 'pair' }, ...(ai ? [ai] : []), ...(no ? [btn(a.hidden ? 'הסתר את מי שלא קשור' : `לא קשורים: ${no}. הצג`, () => { a.hidden = !a.hidden; drawAbout(); }, 'mini')] : []))] : [])];
+    const HEADS = { 0: 'מפרשים על הקטע', 1: 'מביאים את הלשון', 2: 'על המשך השורה', 9: 'לא קשורים לקטע' }; let g = -1; for (const x of list.slice(0, a.shown)) { if (x.group !== g) { g = x.group; parts.push(el('h3', { textContent: `${HEADS[g]} (${list.filter((y) => y.group === g).length})` })); } parts.push(aboutCard(x)); }
+    if (list.length > a.shown) parts.push(btn(`הצג עוד ${Math.min(60, list.length - a.shown)}`, () => { a.shown += 60; drawAbout(); }, 'tonal')); if (!list.length && !a.step) parts.push(el('p', { textContent: a.cards.size ? 'אין ספר שמתאים לסינון' : 'לא נמצאו ספרים על הקטע הזה. אפשר לסמן קטע קצר יותר, עם המילים המיוחדות שבו' })); if (a.full && !a.step) parts.push(el('p', { className: 'soft', textContent: 'הלשון הזאת נפוצה, ומוצגים רק הספרים הראשונים שמביאים אותה' }));
+    body.replaceChildren(...parts); body.scrollTop = top; if (focus) { const f = $('aboutFind'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+  }
+  // הקטע שמסומן עכשיו, מתוך ספר או מתוך סריקה
+  function marked() {
+    const sel = getSelection(), t = String(sel).replace(/\s+/g, ' ').trim(); if (!t || !S.book || S.book.lock || !sel.rangeCount || !$('view').contains(sel.anchorNode)) return null; const r = sel.getRangeAt(0), row = (n) => (n.nodeType === 1 ? n : n.parentElement)?.closest('#text>div[data-line]'), a = row(r.startContainer), z = row(r.endContainer) || a, b = S.book;
+    return { text: t, where: b.title, ...(a ? { book: b.id, from: Number(a.dataset.line), to: Math.max(Number(a.dataset.line), Number(z.dataset.line)) } : {}) };
+  }
+  const aboutMarked = () => { const m = marked(); if (m) startAbout(m); else toast('סמן קודם קטע בספר'); };
 
   // ---------- סימניות, הערות והדגשות ----------
   const marks = () => keep.get('notes', []), save = (l) => { keep.set('notes', l.slice(-3000)); repaint(); if (tab === 'mine') nav(); };
@@ -245,7 +307,7 @@ export function setup({ S, $, el, icon, keep, toast, open, pdf, byId, under, scr
     const sel = getSelection(), t = String(sel).replace(/\s+/g, ' ').trim(); if (bar?.contains(document.activeElement)) return; hideBar(); if (!t || !S.book || S.book.lock || !sel.rangeCount || !$('view').contains(sel.anchorNode)) return;
     const r = sel.getRangeAt(0).getBoundingClientRect(), line = isText() ? (sel.getRangeAt(0).startContainer.parentElement || sel.anchorNode).closest('#text>div[data-line]') : null, few = t.split(' ').slice(0, 8).join(' ');
     const mark = (kind) => { const rg = sel.getRangeAt(0), pre = document.createRange(); pre.selectNodeContents(line); pre.setEnd(rg.startContainer, rg.startOffset); const off = String(pre).length, quote = line.textContent.slice(off, off + String(rg).length).split('\n')[0]; const more = { n: Number(line.dataset.line), at: place(Number(line.dataset.line)), quote, off, color: 'yellow' }; sel.removeAllRanges(); hideBar(); if (kind === 'note') note(null, more); else save([...marks(), make('light', more)]); };
-    bar = el('div', { id: 'selbar' }, ...(S.gemini && !S.local ? [btn('הסבר', () => explainMarked())] : []), btn('העתק', () => navigator.clipboard.writeText(t).then(() => { toast('הועתק'); hideBar(); }, () => toast('הדפדפן חסם את ההעתקה'))), ...(line ? [btn('הדגש', () => mark('light')), btn('הערה', () => mark('note')), btn('למפתח', () => { const n = Number(line.dataset.line); hideBar(); toIndex({ n, at: place(n), quote: t.slice(0, 400) }); })] : []), ...(t.length < 90 ? [btn('פתח מקור', async () => { hideBar(); try { const { hits } = await call('resolve', { query: { q: t } }); if (hits.length) visit(hits[0].id, hits[0].line); else toast('לא זוהה כאן מראה מקום. סמן רק את שם הספר והמקום'); } catch (e) { toast(e.message); } })] : []), btn('חפש בספר', () => { $('find').value = few; hideBar(); find(); }), btn('בכל הספרים', () => { hideBar(); opt.table = false; deep(few); }), ...(S.gemini ? [btn('שאל', () => { hideBar(); $('quickAsk').value = `הסבר: "${t.slice(0, 600)}" (${[S.book.title, place(line ? Number(line.dataset.line) : here())].filter(Boolean).join(', ')})`; $('app').classList.remove('nolist'); $('quickAsk').focus(); })] : []));
+    bar = el('div', { id: 'selbar' }, btn('מפרשי אוצריא', aboutMarked), ...(S.gemini && !S.local ? [btn('הסבר', () => explainMarked())] : []), btn('העתק', () => navigator.clipboard.writeText(t).then(() => { toast('הועתק'); hideBar(); }, () => toast('הדפדפן חסם את ההעתקה'))), ...(line ? [btn('הדגש', () => mark('light')), btn('הערה', () => mark('note')), btn('למפתח', () => { const n = Number(line.dataset.line); hideBar(); toIndex({ n, at: place(n), quote: t.slice(0, 400) }); })] : []), ...(t.length < 90 ? [btn('פתח מקור', async () => { hideBar(); try { const { hits } = await call('resolve', { query: { q: t } }); if (hits.length) visit(hits[0].id, hits[0].line); else toast('לא זוהה כאן מראה מקום. סמן רק את שם הספר והמקום'); } catch (e) { toast(e.message); } })] : []), btn('חפש בספר', () => { $('find').value = few; hideBar(); find(); }), btn('בכל הספרים', () => { hideBar(); opt.table = false; deep(few); }), ...(S.gemini ? [btn('שאל', () => { hideBar(); $('quickAsk').value = `הסבר: "${t.slice(0, 600)}" (${[S.book.title, place(line ? Number(line.dataset.line) : here())].filter(Boolean).join(', ')})`; $('app').classList.remove('nolist'); $('quickAsk').focus(); })] : []));
     bar.onpointerdown = (e) => e.preventDefault(); $('reader').append(bar); const w = bar.offsetWidth, h = bar.offsetHeight; bar.style.left = `${Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2))}px`; bar.style.top = `${r.top > h + 60 ? r.top - h - 8 : Math.min(innerHeight - h - 6, r.bottom + 8)}px`;
   }
 
@@ -463,8 +525,8 @@ export function setup({ S, $, el, icon, keep, toast, open, pdf, byId, under, scr
     else if (p && e.key === 'Home') hit(() => p.go(1)); else if (p && e.key === 'End') hit(() => p.go(p.count));
   });
   $('mineBtn').onclick = () => { history.replaceState(null, '', '#'); showMine(); }; $('setBtn').onclick = () => { history.replaceState(null, '', '#'); settings(); };
-  return { deep, log, apply, settings, get, quickButtons, drawPage, drawText, details, toList, share, region, reading, bookmark, note, gematria, area, nav, hideBar: () => hideBar(), place, markSelection, noteAt, findIn, deepFor, deepIn, source, author, shortcuts: () => buildShortcuts(),
-    opened(list) { toc = list; $('navFilter').value = ''; nav(tab === 'results' && !results ? 'toc' : tab); if (side?.lines && side.of === S.book) return; const back = isText() && lastLine.get(S.book.id); if (side?.lines) { side = null; $('side').hidden = true; } if (back != null && back !== false) { onLine(back); return; } if (side) { if (isText() && side.book.id !== S.book.id && commentaries().includes(side.book)) { side.key = null; fillSide().catch(() => {}); } else closeSide(); } },
+  return { deep, log, apply, settings, get, quickButtons, drawPage, drawText, details, toList, share, region, reading, bookmark, note, gematria, area, nav, hideBar: () => hideBar(), place, markSelection, aboutMarked, startAbout, noteAt, findIn, deepFor, deepIn, source, author, shortcuts: () => buildShortcuts(),
+    opened(list) { toc = list; $('navFilter').value = ''; nav(tab === 'results' && !results ? 'toc' : tab); if (side?.about || (side?.lines && side.of === S.book)) return; const back = isText() && lastLine.get(S.book.id); if (side?.lines) { side = null; $('side').hidden = true; } if (back != null && back !== false) { onLine(back); return; } if (side) { if (isText() && side.book.id !== S.book.id && commentaries().includes(side.book)) { side.key = null; fillSide().catch(() => {}); } else closeSide(); } },
     closed() { linkLine = null; linkRun++; runId++; results = null; toc = []; hideBar(); $('findStatus').textContent = ''; $('scope').hidden = true; },
     deepMarked, headAt, linkAt, markRect, hotkey, editions, toIndex, ask, setWords, moved() { follow(); clearTimeout(this.v); this.v = setTimeout(() => { if (!S.book) return; const n = here(), l = (visits.get(S.book.id) || []).filter((x) => x !== n); visits.set(S.book.id, [n, ...l].slice(0, 12)); }, 2500); clearTimeout(this.w); this.w = setTimeout(() => { fillSide().catch(() => {}); if (tab === 'links' && linkLine == null) showLinks(); }, 250); } };
 }

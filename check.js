@@ -17,4 +17,5 @@ for (const k of ['SEARCH_RULES', 'PLAN_RULES', 'ANSWER_RULES', 'QUOTES_RULES']) 
 for (const k of ['short', 'medium', 'long']) need(s.LENGTHS && s.LENGTHS[k], 'חסר אורך תשובה: ' + k);
 need(typeof window.OtzariaBot.createBot === 'function', 'הבוט לא נטען');
 need(Number.isInteger(JSON.parse(fs.readFileSync(path.join(__dirname, 'app-version.json'), 'utf8')).version), 'app-version.json אינו תקין');
+for (const d of ['server', 'site']) for (const f of fs.readdirSync(path.join(__dirname, d)).filter((x) => x.endsWith('.js'))) { const r = require('child_process').spawnSync(process.execPath, ['--check', path.join(__dirname, d, f)], { encoding: 'utf8' }); need(r.status === 0, `${d}/${f}: ${r.stderr}`); } // שגיאת כתיב בשרת אינה מפילה את האתר
 console.log('הבוט תקין');
