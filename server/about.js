@@ -21,10 +21,11 @@ async function find(p, allow) {
   return { text, words, book, from, to, part, key };
 }
 // הצירופים המיוחדים שבקטע: ארבע מילים רצופות שמעט ספרים מביאים אותן
-async function phrases(words, most = 4) {
+async function phrases(words, most = 3) {
   if (words.length < 3) return words.length ? [words] : []; const n = await counts(words), size = Math.min(4, words.length), all = [];
-  for (let i = 0; i + size <= words.length; i++) { const w = words.slice(i, i + size); if (new Set(w).size < Math.min(3, size)) continue; const v = w.reduce((s, x, k) => s + (x.length < 2 ? 0 : Math.min(14, Math.log2(3e6 / (1 + n[i + k])))), 0); all.push([v + (i ? 0 : 5), i, w]); } // פתיחת הקטע היא בדרך כלל הדיבור המתחיל
-  const out = []; for (const x of all.sort((a, b) => b[0] - a[0])) { if (out.length >= most) break; if (out.every((y) => Math.abs(y[1] - x[1]) >= size)) out.push(x); } return (out.length ? out : all.slice(0, 1)).map((x) => x[2]);
+  for (let i = 0; i + size <= words.length; i++) { const w = words.slice(i, i + size), v = w.reduce((s, x, k) => s + (x.length < 2 || w.indexOf(x) < k ? 0 : Math.min(14, Math.max(0, Math.log2(3e5 / (1 + n[i + k]))))), 0); all.push([v, i, w]); }
+  all.sort((a, b) => b[0] - a[0]); const best = all[0][0], out = []; for (const x of all) { if (out.length >= most || x[0] < best * 0.55) break; if (out.every((y) => Math.abs(y[1] - x[1]) >= size)) out.push(x); } // צירוף של מילים נפוצות מאט את החיפוש, ואינו מוסיף
+  const head = all.find((x) => x[1] === 0); if (out.length < most && head[0] > best * 0.4 && out.every((y) => y[1] >= size)) out.push(head); return out.map((x) => x[2]); // פתיחת הקטע היא בדרך כלל הדיבור המתחיל
 }
 // הפסקה סביב הלשון, ולא תחילתה של שורה ארוכה
 function around(text, words, max = 620) {
@@ -53,7 +54,7 @@ export async function quotes(phrase, { admin, scan, home }) {
     for (const h of r.hits) { const x = by.get(h.book) || by.set(h.book, []).get(h.book); if (x.length < 4) x.push({ line: h.page, text: around(h.text, words) }); }
     return { cards: [...by].map(([id, rows]) => ({ id: `hb-${id}`, era: 'היברובוקס', kind: 'cites', named: !!tract && rows.some((r) => plain(r.text).includes(tract)), rows, more: 0 })), full: r.more };
   }
-  const r = await search(groups, { near: 2, order: true, limit: 90, per: 4, allow: (b) => admin || !b.lock, key: `about ${words.join(' ')}` }), by = new Map();
+  const r = await search(groups, { near: 2, order: true, limit: 90, most: 14000, per: 4, allow: (b) => admin || !b.lock, key: `about ${words.join(' ')}` }), by = new Map();
   for (const h of r.hits) { if (base && h.book.id === base.id && h.index >= home.from && h.index <= home.to) continue; const t = await line(h.book.id, h.index); if (HEAD.test(t)) continue; (by.get(h.book) || by.set(h.book, []).get(h.book)).push({ line: h.index, text: around(t, words) }); }
   return { cards: [...by].map(([b, rows]) => { const k = plain(b.title), name = tract && k.endsWith(` על ${tract}`) ? short(b.title, base.title) : b.title; return { id: `t-${b.id}`, name, title: b.title, author: b.author || '', era: era(paths.get(b.cat) || [], plain(name)), kind: tract && (k.endsWith(` על ${tract}`) || k.endsWith(` על מסכת ${tract}`)) ? 'same' : 'cites', order: seat(b, name), named: !!tract && rows.some((r) => plain(r.text).includes(tract)), rows, more: 0 }; }), full: r.more };
 }

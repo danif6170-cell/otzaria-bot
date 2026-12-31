@@ -144,7 +144,7 @@ async function phrase(w, alone) {
   if (!sets.length) return null; return sets.every((s) => s.size) ? [[Uint32Array.from(both(sets).keys()), false]] : [];
 }
 const orders = new Map();
-async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = () => true, not = [], alone = false, near = null, order = false, sort = 'rank', key = '', per: most = 6, count: counts = false, first: close_ = 0 } = {}) {
+async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = () => true, not = [], alone = false, near = null, order = false, sort = 'rank', key = '', per: most = 6, count: counts = false, first: close_ = 0, most: time = 0 } = {}) {
   const { books } = await library(), sets = [], common = [];
   for (const g of groups) {
     const lists = []; let all = true;
@@ -176,7 +176,8 @@ async function searchNow(groups, { limit = 40, from = 0, loose = false, allow = 
   let checked = null;
   if (near == null || (groups.length < 2 && !verify)) { for (const r of ranked) { take(r); if (hits.length > want) break; } }
   else { // סמיכות נבדקת בטקסט עצמו, ולכן רק בשורות המתאימות ביותר
-    for (checked = 0; checked < Math.min(ranked.length, 600) && hits.length <= want; checked += 12) {
+    const end = time ? Date.now() + time : Infinity;
+    for (checked = 0; checked < Math.min(ranked.length, 600) && hits.length <= want && Date.now() < end; checked += 12) {
       const some = ranked.slice(checked, checked + 12), ok = await Promise.all(some.map(async ([, n, b]) => close(await line(b.id, n - b.base), groups, { near, order, alone }))); some.forEach((r, i) => { if (ok[i]) take(r); });
     }
     checked = Math.min(checked, ranked.length);
