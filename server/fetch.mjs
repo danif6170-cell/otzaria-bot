@@ -8,7 +8,7 @@ const DIR = process.env.BOOKS_DIR, KEY = (process.env.OFFLINE_KEY || '').trim(),
 const API = `${process.env.GITHUB_API || 'https://api.github.com'}/repos/danif6170-cell/otzaria-books`, SOURCE = process.env.HB_SOURCE || 'https://files.hebrewbooksoffline.dpdns.org/HebrewBooks/books', KEEP = 3e9;
 const say = (o) => process.stdout.write(`${JSON.stringify(o)}\n`), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 class Stop extends Error {}
-process.stdin.on('data', () => process.exit(0)).on('end', () => process.exit(0)).on('error', () => {}); // החלון נסגר: עוצרים. מה שירד נשמר
+process.stdin.resume().on('end', () => process.exit(0)).on('error', () => {}); // החלון נסגר: עוצרים. מה שירד נשמר
 const size = async (p) => { try { return (await stat(p)).size; } catch { return -1; } };
 async function room(need) { const s = await statfs(DIR), free = s.bavail * s.bsize; if (free < need + KEEP) throw new Stop(`אין מספיק מקום בכונן. פנויים ${(free / 1e9).toFixed(1)} ג'יגה, וצריך עוד ${((need + KEEP) / 1e9).toFixed(1)}`); }
 
